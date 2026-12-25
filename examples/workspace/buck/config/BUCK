@@ -1,0 +1,3 @@
+load("@tine//config:defs.bzl", "cpp_constraints")
+
+cpp_constraints()

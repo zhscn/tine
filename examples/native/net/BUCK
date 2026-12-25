@@ -1,0 +1,10 @@
+load("@rules_cppm//:defs.bzl", "cxx_module")
+
+cxx_module(
+    name = "net",
+    srcs = glob(["**/*.cppm", "**/*.cc"]),
+    headers = glob(["**/*.h", "**/*.hpp"]),
+    deps = ["//example/vendor:zlib"],
+    tests = ["//example/app:check"],
+    visibility = ["PUBLIC"],
+)

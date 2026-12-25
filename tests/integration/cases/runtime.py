@@ -1,0 +1,128 @@
+"""Check the selected libc++ through the driver, module files and MSan."""
+
+import os
+import platform
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+class Runtime:
+    @unittest.skipUnless(platform.system() == "Linux", "Linux runtime builds")
+    def test_runtime_requires_inputs(self):
+        for modifier in ("msan", "build_runtime"):
+            self.buck2(
+                "build",
+                "//app:app",
+                "-m",
+                modifier,
+                error="requires runtime_sources, target_triple and sysroot",
+            )
+
+    @unittest.skipUnless(
+        os.getenv("TINE_RUNTIME_SOURCES"), "needs the clangup Linux SDK"
+    )
+    def test_source_runtime(self):
+        triple = platform.machine() + "-unknown-linux-gnu"
+        seed = Path(os.environ["TINE_RUNTIME_PREFIX"])
+        src = Path(os.environ["TINE_RUNTIME_SOURCES"])
+        if src.is_file():
+            shutil.copyfile(src, self.work / "buck/toolchains/source.tar.zst")
+            src = "source.tar.zst"
+        with (self.work / ".buckconfig.local").open("a") as settings:
+            settings.write(f"\n[sdk]\nsources = {src}\n")
+        self.replace(
+            "buck/toolchains/BUCK",
+            "cpp_toolchains()",
+            f'''cpp_toolchains(
+                target_triple = "{triple}",
+                sysroot = "{os.environ["TINE_SYSROOT"]}",
+                runtime_prefix = "{seed}",
+                runtime_sources = read_root_config("sdk", "sources"),
+                runtime_jobs = {int(os.environ.get("TINE_RUNTIME_JOBS", "4"))},
+                cxx_flags = ["-B{seed}/lib/{triple}"],
+            )''',
+        )
+        for option in ("system_runtime", "unwind_libgcc"):
+            self.buck2(
+                "build", "//app:app", "-m", "msan", "-m", option, error="incompatible"
+            )
+        self.write(
+            "probe/BUCK",
+            """
+            load("@rules_cppm//:defs.bzl", "cxx_module_binary")
+            cxx_module_binary(name="app", srcs=["main.cc"])
+            cxx_binary(name="shadow", srcs=["shadow.cc"])
+            """,
+        )
+        self.write(
+            "probe/main.cc",
+            """
+            import std;
+            import std.compat;
+            int main(int argc, char**) {
+                auto n = std::make_unique_for_overwrite<int>();
+                if (argc == 1) *n = -42;
+                return std::format("{}", ::abs(*n)) != "42";
+            }
+            """,
+        )
+        self.write(
+            "probe/shadow.cc",
+            """
+            #include <charconv>
+            #include <sanitizer/msan_interface.h>
+            int main(int argc, char**) {
+                char buf[128];
+                __msan_poison(buf, sizeof(buf));
+                auto r = std::to_chars(buf, buf + sizeof(buf), 123.45 * argc,
+                                       std::chars_format::fixed, 5);
+                return r.ec != std::errc() || __msan_test_shadow(buf, r.ptr - buf) != -1;
+            }
+            """,
+        )
+        msan = ("-m", "msan")
+        paths = set()
+        for flags in ((), msan, ("-m", "build_runtime")):
+            exe = self.output("//probe:app", *flags)
+            log = self.buck2("log", "what-ran")
+            self.assertEqual(log.count("(llvm_runtime)"), int(bool(flags)), log[-1000:])
+            subprocess.run([exe], check=True)
+            if flags == msan:
+                result = subprocess.run(
+                    [exe, "uninitialized"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=dict(os.environ, MSAN_OPTIONS="exitcode=86"),
+                )
+                self.assertEqual(result.returncode, 86, result.stderr)
+                self.assertIn("use-of-uninitialized-value", result.stderr)
+            root = self.output("toolchains//:runtime", *flags) if flags else seed
+            self.check_std_inputs(root, triple, flags, paths)
+        self.assertEqual(len(paths), 6)
+        self.assert_program("//probe:shadow", 0, *msan)
+        self.assert_program("//probe:app", 0, *msan, "-m", "release")
+        self.assertNotIn("(llvm_runtime)", self.buck2("log", "what-ran"))
+
+    def check_std_inputs(self, root, triple, flags, paths):
+        clang = Path(self.prefix) / "bin/clang"
+        base = []
+        for name in ("std", "std.compat"):
+            pcm = self.output("rules_cppm//:" + name, *flags)
+            paths.add(pcm)
+            info = subprocess.check_output(
+                [clang, "-module-file-info", *base, pcm], cwd=self.work, text=True
+            )
+            files = {
+                Path(line.split("Input file: ", 1)[1].split(" [")[0]).resolve()
+                for line in info.splitlines()
+                if "Input file: " in line
+            }
+            self.assertIn(root.resolve() / f"share/libc++/v1/{name}.cppm", files)
+            if name == "std":
+                self.assertIn(
+                    root.resolve() / f"include/{triple}/c++/v1/__config_site", files
+                )
+                base = [f"-fmodule-file=std={pcm}"]

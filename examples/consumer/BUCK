@@ -1,0 +1,7 @@
+cxx_binary(
+    name = "hello",
+    srcs = ["main.cc"],
+    deps = ["fmt//:fmt"],
+)
+
+sh_test(name = "check", test = ":hello")

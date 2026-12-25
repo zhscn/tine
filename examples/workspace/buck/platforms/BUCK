@@ -1,0 +1,16 @@
+load("@tine//platforms:defs.bzl", "remote_platform")
+
+properties = json.decode(read_root_config("remote", "properties", "{}"))
+
+remote_platform(
+    name = "cache",
+    execute_remotely = False,
+    properties = properties,
+    visibility = ["PUBLIC"],
+)
+
+remote_platform(
+    name = "remote",
+    properties = properties,
+    visibility = ["PUBLIC"],
+)
