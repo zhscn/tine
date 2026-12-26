@@ -109,7 +109,14 @@ func (s store) pinSDK(pins, previous map[string]component) error {
 					PayloadRoot               string `json:"payload_root"`
 					Relocatable               bool
 				}
-				Requirements struct{ Triple string } `json:"runtime_requirements"`
+				Requirements struct {
+					Triple string
+					CPU    string `json:"cpu_isa"`
+					Libc   struct {
+						Name    string
+						Minimum string `json:"min_version"`
+					}
+				} `json:"runtime_requirements"`
 			}
 			if int64(len(data)) != a.Manifest.Size || json.Unmarshal(data, &manifest) != nil ||
 				manifest.Schema != "clangup.artifact/v2" || manifest.Release != rel.Release ||
@@ -118,6 +125,12 @@ func (s store) pinSDK(pins, previous map[string]component) error {
 				manifest.Artifact.Compression != "tar.zst" || manifest.Artifact.PayloadRoot != "prefix" ||
 				!manifest.Artifact.Relocatable {
 				return fmt.Errorf("inconsistent manifest for %s %s", pin.Selector, pin.Target)
+			}
+			if b := manifest.SDK.ABI; b != nil {
+				req := manifest.Requirements
+				if req.Libc.Name != b.Libc || req.Libc.Minimum != b.LibcVersion || req.CPU != b.CPU {
+					return fmt.Errorf("inconsistent ABI requirements for %s %s", pin.Selector, pin.Target)
+				}
 			}
 			pin.SDK = manifest.SDK
 			pin.Archive = a.Artifact.SHA256
@@ -185,6 +198,9 @@ func (sdk *sdkLock) config(out *strings.Builder) {
 		fmt.Fprintf(out, "\n\n[tine.sdk.%s]\ntriple = %s\nlinkage = %s", name, t.Triple, t.Linkage)
 		write("runtime", "runtime."+name)
 		write("sysroot", "sysroot."+name)
+		if b := sdk.Components["sysroot."+name].SDK.ABI; b != nil {
+			fmt.Fprintf(out, "\ncpu_isa = %s", b.CPU)
+		}
 	}
 	out.WriteByte('\n')
 }

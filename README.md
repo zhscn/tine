@@ -31,6 +31,8 @@ On Linux, [pin a complete Clang SDK](docs/buck2/workspace.md#using-clangup-on-li
 in `tine.toml` and run `tine sync` to let Buck2 fetch each component on demand.
 One lock can cover [several target platforms](docs/buck2/workspace.md#select-a-target-platform).
 Use `tine explain //app:app -m release` to inspect the selected runtime and inputs.
+With `clangup` on PATH, [audit a Linux binary](docs/buck2/workspace.md#audit-a-linux-artifact)
+against its locked sysroot with `tine audit //app:app -m release`.
 
 Use [the project guide](docs/buck2/README.md) for targets, tests, linking
 and toolchain setup. Builds are local by default. With a trusted REAPI

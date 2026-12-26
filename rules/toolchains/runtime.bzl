@@ -124,13 +124,14 @@ def _paths(root, triple, sysroot, linkage):
 def target_flags(triple, sysroot):
     return (["--target=" + triple] if triple else []) + (["--sysroot=" + sysroot] if sysroot else [])
 
-def _profile(triple, root, linkage):
+def _profile(triple, root, linkage, cpu = ""):
     path = sdk_path(root)
     return struct(
         triple = triple,
         root = path or None,
         linkage = linkage,
-        flags = target_flags(triple, path),
+        cpu = cpu,
+        flags = target_flags(triple, path) + (["-march=" + cpu] if cpu else []),
         compatible = platform_constraints(triple) if "-linux-" in triple else [],
     )
 
@@ -148,7 +149,7 @@ def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs
                         any([path.startswith("/") for path in [sysroot, sources, prebuilt] if path])):
         fail("runtime_environment requires artifact inputs for distribution, sysroot, runtime_sources and any runtime_prefix")
 
-    profiles = {k: _profile(t.triple, ":sdk_sysroot" if t.sysroot else None, t.linkage) for k, t in TARGETS.items()}
+    profiles = {k: _profile(t.triple, ":sdk_sysroot" if t.sysroot else None, t.linkage, t.cpu) for k, t in TARGETS.items()}
     if not profiles:
         profiles = {"local": _profile(triple, sysroot, linkage)}
 
@@ -193,6 +194,7 @@ def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs
         info = {
             "profile": sdk_select({k: k for k in TARGETS}) if TARGETS else "",
             "triple": _field(profiles, "triple"),
+            "cpu_isa": _field(profiles, "cpu"),
             "linkage": select_runtime(_field(profiles, "linkage"), ""),
             "strategy": choose("source", "prebuilt" if prebuilt else "system", "msan"),
         },

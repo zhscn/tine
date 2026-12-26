@@ -80,9 +80,14 @@ jobs:
           python3 tests/integration/remote.py
       - name: Build and test standalone consumers
         run: python3 tests/integration/ci.py
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: zhscn/clangup
+          path: clangup
+          persist-credentials: false
       - name: Check managed SDKs, MSan and runtime cache reuse
         run: |
-          status=$(curl -sS --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' https://dl.clangup.dev/releases/libcxx/23.1.8-1/release.json)
+          status=$(curl -sS --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' https://dl.clangup.dev/releases/libcxx/23.1.8-2/release.json)
           if [[ $status == 404 && $GITHUB_EVENT_NAME != workflow_dispatch ]]; then
             echo "::warning::Split libcxx release is pending. Run this workflow manually after publication."
             exit 0
@@ -90,6 +95,7 @@ jobs:
           test "$status" = 200
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build zstd qemu-user
+          go -C clangup build -o "$RUNNER_TEMP/tools/bin/clangup" ./cmd/clangup
           python3 tests/integration/sdk.py
   gcc:
     needs: rules

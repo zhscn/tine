@@ -6,18 +6,21 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import remote
 
 LLVM = """
 [toolchain]
 compiler = "clang@23.1.8-1"
-runtime = "libcxx@23.1.8-1"
+runtime = "libcxx@23.1.8-2"
 """
 
 
 class SDK(remote.Remote):
     def test_linux_targets(self):
+        # The CLI and the test harness must reuse the same Buck2 daemon.
+        self.enterContext(patch.dict(os.environ, BUCK2=str(self.buck)))
         self.replace("app/main.cc", "import math;", "import math;\nimport std.compat;")
         self.replace(
             "app/BUCK",
@@ -41,10 +44,10 @@ class SDK(remote.Remote):
         profiles = {}
         data = LLVM + 'default = "arm64"\n'
         for name, triple, root in (
-            ("x86_64", "x86_64-unknown-linux-gnu", "el7@2.17.0-1"),
-            ("arm64", "aarch64-unknown-linux-gnu", "el8@2.28.0-1"),
-            ("arm_musl", "aarch64-unknown-linux-musl", "musl@1.2.5-1"),
-            ("x86_musl", "x86_64-unknown-linux-musl", "musl@1.2.5-1"),
+            ("x86_64", "x86_64-unknown-linux-gnu", "el7@2026.12.1-1"),
+            ("arm64", "aarch64-unknown-linux-gnu", "el8@2026.12.1-1"),
+            ("arm_musl", "aarch64-unknown-linux-musl", "musl@2026.12.1-1"),
+            ("x86_musl", "x86_64-unknown-linux-musl", "musl@2026.12.1-1"),
         ):
             for mode in ("static", "shared"):
                 key = name if mode == "static" else name + "_shared"
@@ -78,6 +81,11 @@ class SDK(remote.Remote):
             for pin in result["inputs"]:
                 self.assertIn(pin["manifest_sha256"].encode(), lock)
                 self.assertIn(pin["artifact_sha256"].encode(), lock)
+            abi = next(p["abi"] for p in result["inputs"] if p["role"] == "sysroot")
+            self.assertEqual(abi["libc_version"], "2.17")
+            self.assertEqual(abi["cpu_isa"], "x86-64")
+            self.assertEqual(result["runtime"]["cpu_isa"], abi["cpu_isa"])
+            self.assertTrue(abi["linux_uapi"])
             if strategy == "msan":
                 self.assertIn("sdk_runtime", result["seed"])
                 self.assertIn("root//buck/config:lto", result["removed"])
@@ -117,6 +125,18 @@ class SDK(remote.Remote):
             with self.subTest(target=triple, linkage=mode):
                 exe = self.output("//app:app", "-m", key)
                 self.run_target(exe, triple, mode, "-m", key)
+                report = json.loads(
+                    subprocess.check_output(
+                        ["tine", "audit", "//app:app", "--json", "-m", key],
+                        cwd=self.work,
+                    )
+                )
+                self.assertTrue(report["ok"])
+                self.assertEqual(report["target"], triple)
+                self.assertEqual(Path(report["images"][0]["path"]), exe.resolve())
+                self.assertEqual(
+                    report["abi"]["libc"], "musl" if triple.endswith("-musl") else "glibc"
+                )
         self.assertEqual(initial, self.output("//app:app"))
         self.assertEqual(self.actions(), [])
         self.assertEqual(lock, (self.work / "tine.lock").read_bytes())
@@ -163,7 +183,7 @@ class SDK(remote.Remote):
             if lock:
                 self.use_starter()
                 self.write("tine.lock", lock)
-            self.write("tine.toml", LLVM + 'sysroot = "el7@2.17.0-1"')
+            self.write("tine.toml", LLVM + 'sysroot = "el7@2026.12.1-1"')
             self.replace(
                 "buck/toolchains/BUCK",
                 "cpp_toolchains()",

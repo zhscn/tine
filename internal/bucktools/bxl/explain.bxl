@@ -1,4 +1,4 @@
-"""Read the configured toolchain and its actual runtime transition, without building artifacts."""
+"""Read the configured toolchain and its actual runtime transition, optionally materializing a linked artifact."""
 
 def _axes(node):
     cfg = node.configuration_info()
@@ -33,9 +33,14 @@ def _explain(ctx):
             seed = dep.get_attr("seed")
             if seed:
                 result["seed"] = str(seed)
+    if ctx.cli_args.audit:
+        outputs = ctx.analysis(target).providers()[DefaultInfo].default_outputs
+        if len(outputs) != 1:
+            fail("Expected a single linked ELF output")
+        result["artifact"] = ctx.output.ensure(outputs[0])
     ctx.output.print_json(result)
 
 explain = bxl_main(
     impl = _explain,
-    cli_args = {"target": cli_args.target_label()},
+    cli_args = {"target": cli_args.target_label(), "audit": cli_args.bool(default = False)},
 )

@@ -19,7 +19,7 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 	srv := httptest.NewServer(http.FileServer(http.Dir("sdk")))
 	defer srv.Close()
 	t.Setenv("TINE_SDK_URL", srv.URL)
-	data := "[toolchain]\ncompiler='clang@23.1.8-1'\nruntime='libcxx@23.1.8-2'\ntarget='aarch64-unknown-linux-gnu'\nsysroot='el8@2.28.0-1'\n"
+	data := "[toolchain]\ncompiler='clang@23.1.8-1'\nruntime='libcxx@23.1.8-2'\ntarget='aarch64-unknown-linux-gnu'\nsysroot='el8@2026.12.1-1'\n"
 	must(t, writeFile(manifestFile, []byte(data)))
 	m, err := parseManifest([]byte(data))
 	must(t, err)
@@ -39,7 +39,7 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 			if role == "sources" {
 				contract.Role = "runtime_source"
 			} else {
-				contract.Sysroot, contract.SysrootVersion = "el8", "2.28.0"
+				contract.Sysroot, contract.SysrootVersion = "el8", "2026.12.1"
 				contract.Linkages = []string{"static", "shared"}
 			}
 		}
@@ -47,8 +47,14 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 		version, revision, _ := strings.Cut(ver, "-")
 		id := obj{"component": name, "version": version, "release": int(revision[0] - '0')}
 		archive := obj{"key": pin.path(), "size": 42, "sha256": digest([]byte(pin.path()))}
+		requirements := obj{"triple": pin.Target}
+		if role == "sysroot" || role == "runtime" {
+			contract.ABI = &TargetABI{Libc: "glibc", LibcVersion: "2.28", LinuxUAPI: "4.18.0-348.el8", CPU: "armv8-a", Interpreter: "/lib/ld-linux-aarch64.so.1"}
+			requirements["libc"] = obj{"name": "glibc", "min_version": "2.28"}
+			requirements["cpu_isa"] = "armv8-a"
+		}
 		manifest := encoded(obj{
-			"schema": "clangup.artifact/v2", "sdk": contract, "release": id, "runtime_requirements": obj{"triple": pin.Target},
+			"schema": "clangup.artifact/v2", "sdk": contract, "release": id, "runtime_requirements": requirements,
 			"artifact": obj{"name": "component.tar.zst", "size": 42, "sha256": archive["sha256"], "compression": "tar.zst", "payload_root": "prefix", "relocatable": true},
 		})
 		key := filepath.Join(filepath.Dir(pin.path()), "manifest.json")
@@ -66,6 +72,9 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 	must(t, Run("update", Options{Offline: true}))
 	must(t, Run("sync", Options{Locked: true, Offline: true}))
 	config := read(t, cellFile)
+	if !strings.Contains(config, "cpu_isa = armv8-a") {
+		t.Fatal(config)
+	}
 	for name, pin := range pins {
 		role, _, _ := strings.Cut(name, ".")
 		if !strings.Contains(config, fmt.Sprintf("%s_sha256 = %s", role, digest([]byte(pin.path())))) {
@@ -84,6 +93,8 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 	}
 	active, err := ActiveSDK(".", "single", tc.Targets["single"].Triple, "shared", archives)
 	must(t, err)
+	_, err = ActiveSDK(".", "single", tc.Targets["single"].Triple, "shared", []string{digest([]byte(pins["compiler"].path()))})
+	wantErr(t, err, "sysroot differs")
 	if len(active) != len(archives) {
 		t.Fatal(active)
 	}
@@ -93,9 +104,11 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 	_, err = ActiveSDK(".", "single", tc.Targets["single"].Triple, "shared", archives)
 	wantErr(t, err, "differ")
 	original := read(t, lockFile)
+	must(t, writeFile(lockFile, []byte(strings.Replace(original, "4.18.0-348.el8", "6.12.1", 1))))
+	wantErr(t, Run("sync", Options{Locked: true, Offline: true}), "ABI mismatch")
 	for _, test := range []struct{ from, to, want string }{
 		{`"compiler_version": "23.1.8"`, `"compiler_version": "22.1.8"`, "requires clang"},
-		{`"sysroot_version": "2.28.0"`, `"sysroot_version": "2.29.0"`, "requires sysroot"},
+		{`"sysroot_version": "2026.12.1"`, `"sysroot_version": "2.29.0"`, "requires sysroot"},
 		{`"driver": "clang"`, `"driver": "gcc"`, "Clang driver"},
 		{`"role": "runtime_source"`, `"role": "runtime"`, "expected SDK role"},
 	} {

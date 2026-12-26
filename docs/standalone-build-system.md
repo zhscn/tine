@@ -40,9 +40,9 @@ members = ["app", "wire"]
 
 [toolchain]
 compiler = "clang@23.1.8-1"
-runtime = "libcxx@23.1.8-1"
+runtime = "libcxx@23.1.8-2"
 target = "x86_64-unknown-linux-gnu"
-sysroot = "el7@2.17.0-1"
+sysroot = "el7@2026.12.1-1"
 linkage = "static"
 standard = "c++20"
 
@@ -285,7 +285,7 @@ For example, an MSan build might explain its decisions as follows.
 
 ```text
 app [msan, x86_64-unknown-linux-gnu]
-  wire → C++ standard library → libcxx@23.1.8-1
+  wire → C++ standard library → libcxx@23.1.8-2
     required instrumentation    memory with origins
     binary instrumentation      none
     selected                    locked source recipe

@@ -342,3 +342,48 @@ func newExplainCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.JSON, "json", false, "Emit machine-readable JSON output")
 	return cmd
 }
+
+func newAuditCommand() *cobra.Command {
+	var opts buckSelection
+	var previous, root string
+	var dirs []string
+	var deny bool
+	cmd := &cobra.Command{Use: "audit <label>", Short: "Build one Linux ELF and check its ABI with clangup", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		workspace, err := opts.workspace(cmd, args)
+		if err != nil {
+			return err
+		}
+		var flags []string
+		if opts.JSON {
+			flags = append(flags, "--format=json")
+		}
+		if previous != "" {
+			flags = append(flags, "--diff", previous)
+		}
+		if root != "" {
+			flags = append(flags, "--rootfs", root)
+		}
+		for _, d := range dirs {
+			flags = append(flags, "--library-dir", d)
+		}
+		if deny {
+			flags = append(flags, "--deny-absolute-rpath")
+		}
+		ok, err := workspace.Audit(args[0], flags)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errFindings
+		}
+		return nil
+	}}
+	addBuckModifiers(cmd, &opts)
+	f := cmd.Flags()
+	f.BoolVar(&opts.JSON, "json", false, "Emit the clangup.audit/v1 report")
+	f.StringVar(&previous, "diff", "", "Check for regressions against a previous ELF")
+	f.StringVar(&root, "rootfs", "", "Resolve dependencies inside a staged deployment tree")
+	f.StringArrayVar(&dirs, "library-dir", nil, "Target-absolute library directory in --rootfs (repeatable)")
+	f.BoolVar(&deny, "deny-absolute-rpath", false, "Reject absolute RPATH and RUNPATH entries")
+	return cmd
+}

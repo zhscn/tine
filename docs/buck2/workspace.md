@@ -74,9 +74,9 @@ this configuration targets x86-64 Linux with the EL7 glibc baseline.
 ```toml
 [toolchain]
 compiler = "clang@23.1.8-1"
-runtime = "libcxx@23.1.8-1"
+runtime = "libcxx@23.1.8-2"
 target = "x86_64-unknown-linux-gnu"
-sysroot = "el7@2.17.0-1"
+sysroot = "el7@2026.12.1-1"
 linkage = "static"
 ```
 
@@ -96,6 +96,14 @@ for offline checks. A package revision can change independently of its
 upstream version. A target with a sysroot also pins the runtime source
 archive. Treat that archive as executable build code.
 
+The sysroot selector pins a snapshot. For example, `el7@2026.12.1-1`
+identifies a package containing glibc 2.17 and the CentOS 7 Linux UAPI
+headers. The snapshot number is independent of both versions.
+`tine.lock` stores the publisher's `sdk.abi` with each managed Linux sysroot
+and runtime. The two contracts must agree. The generated configuration
+applies the sysroot's baseline CPU through `-march`. A native toolchain
+using host system headers keeps the host policy.
+
 ### Select a target platform
 
 A lock selects one Linux host compiler and one or more target configurations.
@@ -113,20 +121,20 @@ a letter and avoid `default` and existing aliases.
 ```toml
 [toolchain]
 compiler = "clang@23.1.8-1"
-runtime = "libcxx@23.1.8-1"
+runtime = "libcxx@23.1.8-2"
 default = "x86_64"
 
 [toolchain.targets.x86_64]
 triple = "x86_64-unknown-linux-gnu"
-sysroot = "el7@2.17.0-1"
+sysroot = "el7@2026.12.1-1"
 
 [toolchain.targets.arm64]
 triple = "aarch64-unknown-linux-gnu"
-sysroot = "el8@2.28.0-1"
+sysroot = "el8@2026.12.1-1"
 
 [toolchain.targets.arm_musl]
 triple = "aarch64-unknown-linux-musl"
-sysroot = "musl@1.2.5-1"
+sysroot = "musl@2026.12.1-1"
 linkage = "shared"
 ```
 
@@ -150,6 +158,40 @@ created by `tine sync`. Keep the execution platform separate. When updating
 an existing workspace, refresh `buck/tine` with `tine update-rules`, copy
 the [starter's detector settings](../../starter/common/.buckconfig) for
 your cells and run `tine sync` to refresh the lock and generated settings.
+
+### Audit a Linux artifact
+
+Install a version of [clangup](https://github.com/zhscn/clangup/blob/main/docs/toolchains.md#audit-linux-artifacts)
+with `clangup audit` on PATH. Select a target with one linked ELF default
+output. Use the same modifiers for inspection, build and audit.
+
+```sh
+tine explain //app:app -m arm64 -m release --json
+tine audit //app:app -m arm64 -m release --json
+tine audit //app:app -m arm64 -m release --diff ./previous/app
+tine audit //app:app -m arm64 -m release --rootfs ./image --library-dir /opt/app/lib
+```
+
+`explain` reads the configured graph. Its JSON `inputs` array contains
+the ABI for each selected SDK archive that declares one. The sysroot
+entry records the C library, Linux UAPI, CPU and interpreter for deployment.
+
+`audit` asks Buck2 to materialize the configured output, then runs the
+local inspector. Tine passes the verified lock's sysroot ABI to clangup
+over stdin. The inspector does not need an installed SDK or an index
+refresh. A managed sysroot lacking ABI metadata requires an updated pin.
+With a host or manually configured SDK, the report lists requirements
+and checks the target architecture when a triple is available. No libc
+version limit applies in that case.
+
+The command returns status 1 for policy violations. `--json` preserves
+the `clangup.audit/v1` report on failure. Use `--diff` to reject higher
+symbol version requirements and `--deny-absolute-rpath` to reject absolute
+search paths. `--rootfs` checks shared library dependencies recursively.
+For a package whose search path uses `$ORIGIN`, run `clangup audit` directly
+on the executable inside the staged tree. A header version tells you which
+kernel interfaces the source can name. Exercise optional system calls and
+CPU-specific code on the deployment platform.
 
 ### Use a local SDK
 

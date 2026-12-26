@@ -20,23 +20,44 @@ type runtimeReport struct {
 	Pins        []tine.SDKPin     `json:"inputs,omitempty"`
 }
 
-func (o Workspace) Explain(target string, asJSON bool) error {
+type selection struct {
+	runtimeReport
+	Archives []string `json:"archives"`
+	Artifact string   `json:"artifact"`
+}
+
+func (o Workspace) selection(target string, audit bool) (*selection, error) {
 	config, err := o.config()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var result struct {
-		runtimeReport
-		Archives []string `json:"archives"`
+	var result selection
+	args := []string{"--target", target}
+	if audit {
+		args = append(args, "--audit", "true")
 	}
-	if err := o.bxl(config, "explain.bxl:explain", []string{"--target", target}, &result); err != nil {
-		return err
+	if err := o.bxl(config, "explain.bxl:explain", args, &result); err != nil {
+		return nil, err
 	}
 	r := result.Runtime
 	result.Pins, err = tine.ActiveSDK(o.Root, r["profile"], r["triple"], r["linkage"], result.Archives)
 	if err != nil {
+		return nil, err
+	}
+	for _, pin := range result.Pins {
+		if pin.Role == "sysroot" && pin.ABI != nil && pin.ABI.CPU != r["cpu_isa"] {
+			return nil, fmt.Errorf("configured CPU baseline differs from tine.lock, run tine update-rules and tine sync")
+		}
+	}
+	return &result, nil
+}
+
+func (o Workspace) Explain(target string, asJSON bool) error {
+	result, err := o.selection(target, false)
+	if err != nil {
 		return err
 	}
+	r := result.Runtime
 	if asJSON {
 		encoder := json.NewEncoder(o.Out)
 		encoder.SetIndent("", "  ")
@@ -71,6 +92,9 @@ func (o Workspace) Explain(target string, asJSON bool) error {
 	printAxes("Retained ", result.Projected)
 	printAxes("Removed  ", result.Removed)
 	for _, pin := range result.Pins {
+		if b := pin.ABI; pin.Role == "sysroot" && b != nil {
+			fmt.Fprintf(o.Out, "ABI       %s %s  Linux UAPI %s  %s  %s\n", b.Libc, b.LibcVersion, b.LinuxUAPI, b.CPU, b.Interpreter)
+		}
 		fmt.Fprintf(o.Out, "%-10s%s  %s\n  archive   %s\n  manifest  %s\n", pin.Role+" ", pin.Selector, pin.Target, pin.Archive, pin.Manifest)
 	}
 	return nil

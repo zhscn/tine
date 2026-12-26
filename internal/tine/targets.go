@@ -27,14 +27,28 @@ type sdkTarget struct {
 	Linkage string `toml:"linkage" json:"linkage"`
 }
 
+// TargetABI records the Linux deployment contract supplied by the SDK publisher.
+type TargetABI struct {
+	Distribution        string `json:"distribution,omitempty"`
+	DistributionVersion string `json:"distribution_version,omitempty"`
+	Libc                string `json:"libc"`
+	LibcVersion         string `json:"libc_version"`
+	LinuxUAPI           string `json:"linux_uapi"`
+	CPU                 string `json:"cpu_isa"`
+	Interpreter         string `json:"interpreter"`
+}
+
+var cpuName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
 type sdkContract struct {
-	Driver          string   `json:"driver,omitempty"`
-	Role            string   `json:"role"`
-	Compiler        string   `json:"compiler,omitempty"`
-	CompilerVersion string   `json:"compiler_version,omitempty"`
-	Sysroot         string   `json:"sysroot,omitempty"`
-	SysrootVersion  string   `json:"sysroot_version,omitempty"`
-	Linkages        []string `json:"linkages,omitempty"`
+	ABI             *TargetABI `json:"abi,omitempty"`
+	Driver          string     `json:"driver,omitempty"`
+	Role            string     `json:"role"`
+	Compiler        string     `json:"compiler,omitempty"`
+	CompilerVersion string     `json:"compiler_version,omitempty"`
+	Sysroot         string     `json:"sysroot,omitempty"`
+	SysrootVersion  string     `json:"sysroot_version,omitempty"`
+	Linkages        []string   `json:"linkages,omitempty"`
 }
 
 var selectorPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*@[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$`)
@@ -135,6 +149,11 @@ func (sdk sdkLock) validate() error {
 		if c.Role != role {
 			return fmt.Errorf("%s %s: expected SDK role %s, got %q", pin.Selector, pin.Target, role, c.Role)
 		}
+		if a := c.ABI; a != nil {
+			if (role != "sysroot" && role != "runtime") || !cpuName.MatchString(a.CPU) || a.Libc == "" || a.LibcVersion == "" || a.LinuxUAPI == "" || !strings.HasPrefix(a.Interpreter, "/") || (a.Distribution == "") != (a.DistributionVersion == "") {
+				return fmt.Errorf("invalid ABI metadata for %s", name)
+			}
+		}
 		switch role {
 		case "compiler":
 			if c.Driver != "clang" {
@@ -151,6 +170,9 @@ func (sdk sdkLock) validate() error {
 				}
 				if t.Sysroot != "" && !matches(t.Sysroot, c.Sysroot, c.SysrootVersion) {
 					return fmt.Errorf("%s requires sysroot %s@%s, got %s", name, c.Sysroot, c.SysrootVersion, t.Sysroot)
+				}
+				if t.Sysroot != "" && !reflect.DeepEqual(c.ABI, sdk.Components["sysroot."+profile].SDK.ABI) {
+					return fmt.Errorf("runtime and sysroot ABI mismatch for %s", profile)
 				}
 			}
 		}

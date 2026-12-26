@@ -42,6 +42,10 @@ platform detector through `//buck/config:default` as in the starter.
 Keep the language standard in `cpp_toolchains()`. Check
 `tine explain //app:app -m release -m msan --json` for the selected
 runtime, seed, projected constraints and active lock digests.
+Read `inputs[].abi` on the sysroot pin for the libc, UAPI, CPU and loader.
+Use `tine audit //app:app -m release --json` with the same modifiers to
+check the linked Linux ELF against that pin. This step needs `clangup audit`
+on PATH. A sysroot version identifies a snapshot independently of glibc.
 Set `runtime_environment` in `cpp_toolchains()` only for tracked inputs
 and a known host tool environment shared with the worker. Use `-m build_runtime` to build the complete runtime.
 On glibc Linux, `-m msan` selects instrumented libc++ automatically.

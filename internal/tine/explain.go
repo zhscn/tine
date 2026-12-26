@@ -9,11 +9,12 @@ import (
 
 // SDKPin identifies one input in the configured toolchain closure.
 type SDKPin struct {
-	Role     string `json:"role"`
-	Selector string `json:"selector"`
-	Target   string `json:"target"`
-	Manifest string `json:"manifest_sha256"`
-	Archive  string `json:"artifact_sha256"`
+	ABI      *TargetABI `json:"abi,omitempty"`
+	Role     string     `json:"role"`
+	Selector string     `json:"selector"`
+	Target   string     `json:"target"`
+	Manifest string     `json:"manifest_sha256"`
+	Archive  string     `json:"artifact_sha256"`
 }
 
 // ActiveSDK joins only archives reached by the configured target to the lock.
@@ -49,10 +50,13 @@ func ActiveSDK(root, profile, triple, linkage string, archives []string) ([]SDKP
 	if !ok || t.Triple != triple || t.Linkage != linkage {
 		return nil, fmt.Errorf("SDK profile %s differs from tine.lock, run tine sync", profile)
 	}
+	if t.Sysroot != "" && !slices.Contains(archives, sdk.Components["sysroot."+profile].Archive) {
+		return nil, fmt.Errorf("configured sysroot differs from tine.lock, run tine sync")
+	}
 	var used []SDKPin
 	for _, k := range []string{"compiler", "runtime." + profile, "sysroot." + profile, "sources"} {
 		if pin, ok := sdk.Components[k]; ok && slices.Contains(archives, pin.Archive) {
-			used = append(used, SDKPin{pin.SDK.Role, pin.Selector, pin.Target, pin.Manifest, pin.Archive})
+			used = append(used, SDKPin{Role: pin.SDK.Role, Selector: pin.Selector, Target: pin.Target, Manifest: pin.Manifest, Archive: pin.Archive, ABI: pin.SDK.ABI})
 		}
 	}
 	if len(used) != len(archives) || len(used) == 0 {

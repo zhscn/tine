@@ -54,7 +54,7 @@ func cli() *cobra.Command {
 	}
 	registry := &cobra.Command{Use: "registry", Short: "Maintain a static registry"}
 	registry.AddCommand(&cobra.Command{Use: "build PORTS OUTPUT", Short: "Pack overlays and publish a local snapshot", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error { return tine.BuildRegistry(args[0], args[1]) }})
-	root.AddCommand(registry, newExplainCommand(), newRulesCommand(), newProjectCommand(), newPrepareCommand(), newCompDBCommand(), newImpactCommand(), newModulesCommand(),
+	root.AddCommand(registry, newExplainCommand(), newAuditCommand(), newRulesCommand(), newProjectCommand(), newPrepareCommand(), newCompDBCommand(), newImpactCommand(), newModulesCommand(),
 		checkCommand("fmt", "Format configured C++ sources"), checkCommand("lint", "Lint configured C++ targets"), checkCommand("check", "Check formatting and lint, or verify syntax"))
 	return root
 }

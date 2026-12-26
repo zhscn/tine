@@ -8,6 +8,7 @@ def _read_targets():
         name: struct(
             triple = read_root_config("tine.sdk." + name, "triple"),
             linkage = read_root_config("tine.sdk." + name, "linkage"),
+            cpu = read_root_config("tine.sdk." + name, "cpu_isa", ""),
             sysroot = bool(read_root_config("tine.sdk." + name, "sysroot_url")),
         )
         for name in names.split(",")
