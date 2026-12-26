@@ -304,6 +304,13 @@ func cellMap(l *lockfile) []byte {
 		fmt.Fprintf(&config, "%s = %s\n", name, strings.Join(l.Packages[name].Selected, ","))
 	}
 	l.SDK.config(&config)
+	if l.SDK != nil && len(l.Packages) > 0 {
+		config.WriteString("\n[tine]\nsdk_platforms =")
+		for _, name := range keys(l.Packages) {
+			fmt.Fprintf(&config, " target:%s//...->//buck/config:default", name)
+		}
+		config.WriteByte('\n')
+	}
 	return []byte(config.String())
 }
 

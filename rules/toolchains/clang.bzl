@@ -4,7 +4,8 @@ load("@prelude//cxx:cxx_toolchain_types.bzl", "LinkerType")
 load("@prelude//toolchains:cxx.bzl", "CxxToolsInfo", "cxx_tools_info_toolchain", "system_cxx_toolchain")
 load(":common.bzl", "configured_toolchain", "project_flags", "shared_cache", _select = "config_value")
 load("@rules_cppm//:toolchain.bzl", "module_toolchain", "toolchain_root")
-load(":runtime.bzl", "native_triple", "runtime_flags", "sdk_path")
+load("//config:sdk.bzl", "native_triple")
+load(":runtime.bzl", "runtime_flags", "sdk_path", "target_flags")
 
 def _llvm_tools_impl(ctx):
     root = toolchain_root(None, ctx.attrs.distribution)
@@ -78,9 +79,8 @@ def clang_toolchains(
         }
     if runtime_prefix and not target_triple and not sysroot:
         target_triple = native_triple()
-    target = (["--target=" + target_triple] if target_triple else []) + (["--sysroot=" + sdk_path(sysroot)] if sysroot else [])
     runtime = _select("stdlib", {"libc++": ["-stdlib=libc++"], "libstdc++": ["-stdlib=libstdc++"]})
-    common = target + flags.driver + _select("lto", {
+    common = flags.driver + _select("lto", {
         "thin": ["-flto=thin"],
         "full": ["-flto=full"],
     })
@@ -88,13 +88,14 @@ def clang_toolchains(
     if host_info().os.is_macos:
         if runtime_sources or runtime_prefix:
             fail("Split LLVM runtimes require Linux")
-        sdk = struct(compile = [], cxx = [], link = [])
+        sdk = struct(target = target_flags(target_triple, sdk_path(sysroot)), compile = [], cxx = [], link = [])
     else:
         sdk = runtime_flags(prefix, distribution, target_triple, sysroot, runtime_prefix, runtime_sources, runtime_jobs, runtime_linkage, runtime_environment)
         common = common + _select("sanitizer", {"memory": ["-fsanitize=memory"]})
         compile_flags = _select("sanitizer", {
             "memory": ["-fsanitize-memory-track-origins=2"],
         }) + compile_flags
+    common = sdk.target + common
     compile = common + flags.compile + sdk.compile
     if gc_sections:
         compile = compile + ["-ffunction-sections", "-fdata-sections"]
@@ -127,7 +128,7 @@ def clang_toolchains(
             config + "linker[lld]",
             config + "rtlib[compiler-rt]",
         ] + _select("unwindlib", {"auto": []}, [config + "unwindlib[libunwind]"])
-        tools["target_compatible_with"] = sdk.select_runtime(required, [])
+        tools["target_compatible_with"] = sdk.compatible + sdk.select_runtime(required, [])
         unwinder = _select("unwindlib", {
             "libunwind": ["--unwindlib=libunwind"] + (["-L" + unwind_dir] if unwind_dir else []),
         }, ["--unwindlib=libgcc"])
@@ -152,6 +153,10 @@ def clang_toolchains(
         prefix = prefix,
         distribution = distribution,
         runtime_dependency_handling = runtime_dependency_handling,
+        runtime_info = {
+            "compiler": "clang",
+            "standard": standard,
+        } | ({"strategy": "system"} if host_info().os.is_macos else sdk.info),
     )
     module_toolchain(
         name = "modules",

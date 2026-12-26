@@ -1,5 +1,6 @@
 """Check the selected libc++ through the driver, module files and MSan."""
 
+import json
 import os
 import platform
 import shutil
@@ -9,6 +10,142 @@ from pathlib import Path
 
 
 class Runtime:
+    def test_sdk_projection(self):
+        # The action graph must be queryable before any SDK payload is available.
+        def archive(role, digit):
+            return f"{role}_url = https://invalid.example/sdk/{role}.tar.zst\n{role}_sha256 = {digit * 64}\n"
+
+        config = (
+            "[tine.sdk]\ntargets = arm,host,native\ndefault = arm\n"
+            + archive("compiler", "1")
+            + archive("sources", "2")
+            + "[tine.sdk.arm]\ntriple = aarch64-unknown-linux-gnu\nlinkage = static\n"
+            + archive("runtime", "3")
+            + archive("sysroot", "4")
+            + "[tine.sdk.host]\ntriple = x86_64-unknown-linux-gnu\nlinkage = shared\n"
+            + archive("runtime", "5")
+            + archive("sysroot", "6")
+            + "[tine.sdk.native]\ntriple = x86_64-unknown-linux-gnu\nlinkage = static\n"
+            + archive("runtime", "5")
+        )
+        self.write(
+            ".buckconfig.d/tine",
+            config
+            + """
+[tine]
+sdk_platforms = target:vendor_lib//...->//buck/config:default
+[cells]
+vendor_lib = vendor/lib
+""",
+        )
+        self.write(
+            "platform/BUCK",
+            """
+            genrule(name="cpu", out="cpu", cmd=select({
+                "prelude//cpu:arm64": "echo arm > $OUT",
+                "prelude//cpu:x86_64": "echo x86 > $OUT",
+            }))
+        """,
+        )
+        self.write("vendor/lib/BUCK", (self.work / "platform/BUCK").read_text())
+        for flags, cpu in (
+            ((), "arm"),
+            (("-m", "host"), "x86"),
+            (("-m", "arm"), "arm"),
+            (("--target-platforms", "root//buck/config:sdk-native"), "x86"),
+        ):
+            for label in ("//platform:cpu", "vendor_lib//:cpu"):
+                self.assertEqual(self.output(label, *flags).read_text().strip(), cpu)
+
+        def graph(*modifiers):
+            outputs = json.loads(
+                self.buck2(
+                    "aquery",
+                    'deps("toolchains//:runtime")',
+                    "--json",
+                    "--output-attribute",
+                    "category",
+                    *(flag for m in modifiers for flag in ("-m", m)),
+                )
+            )
+            builds = [
+                k for k, v in outputs.items() if v.get("category") == "llvm_runtime"
+            ]
+            self.assertEqual(len(builds), 1, outputs)
+            downloads = sorted(
+                k for k, v in outputs.items() if v.get("category") == "download_file"
+            )
+            return builds[0], downloads
+
+        # A new workspace axis must be classified as application or SDK policy.
+        constraints = json.loads(
+            self.buck2(
+                "targets",
+                "//buck/config:",
+                "--json",
+                "--output-attribute",
+                "buck.type|name|default",
+            )
+        )
+        defaults = [
+            "root//buck/config:{}[{}]".format(x["name"], x["default"])
+            for x in constraints
+            if x["buck.type"].endswith(":constraint")
+            and x["name"] not in ("sdk", "runtime", "sanitizer")
+        ]
+        self.assertIn("root//buck/config:stdlib[libc++]", defaults)
+        for mode, count in (("msan", 4), ("build_runtime", 3)):
+            base = graph(mode)
+            self.assertEqual(len(base[1]), count)
+            self.assertEqual(graph(mode, *defaults), base)
+            for variant in (
+                "debug",
+                "release",
+                "no_rtti",
+                "no_exceptions",
+                "thin_lto",
+                "full_lto",
+                "llvm_runtime",
+                "libunwind",
+                "coverage",
+                "split_dwarf",
+                "experimental_non_cascading",
+            ):
+                with self.subTest(mode=mode, variant=variant):
+                    self.assertEqual(graph(mode, variant), base)
+            self.assertNotEqual(graph(mode, "host"), base)
+        self.buck2(
+            "build",
+            "//app:app",
+            "-m",
+            "native",
+            "-m",
+            "msan",
+            error="requires runtime_sources",
+        )
+        self.buck2(
+            "build",
+            "//app:app",
+            "-m",
+            "arm",
+            "-m",
+            "prelude//cpu/constraints:cpu[x86_64]",
+            error="incompatible",
+        )
+
+    def test_explain_local_runtime(self):
+        self.replace(
+            "buck/toolchains/BUCK", "cpp_toolchains()", 'cpp_toolchains(standard="20")'
+        )
+        output = subprocess.check_output(
+            ["tine", "explain", "//app:app", "--json", "-m", "debug"], cwd=self.work
+        )
+        report = json.loads(output)
+        self.assertEqual(report["runtime"]["strategy"], "system")
+        self.assertEqual(report["runtime"]["standard"], "20")
+        self.assertNotIn("inputs", report)
+        self.assertNotIn("projected", report)
+
     @unittest.skipUnless(platform.system() == "Linux", "Linux runtime builds")
     def test_runtime_requires_inputs(self):
         for modifier in ("msan", "build_runtime"):

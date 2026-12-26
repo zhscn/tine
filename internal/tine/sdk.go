@@ -4,61 +4,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
-	"runtime"
+	"reflect"
 	"strings"
 )
 
-// SDK selectors are exact. Buck2 fetches each pinned archive only if an action needs it.
-type toolchain struct {
-	Compiler string `toml:"compiler" json:"compiler"`
-	Target   string `toml:"target" json:"target"`
-	Runtime  string `toml:"runtime" json:"runtime"`
-	Sysroot  string `toml:"sysroot" json:"sysroot"`
-	Linkage  string `toml:"linkage" json:"linkage"`
-}
-
 type component struct {
-	Selector string `json:"selector"`
-	Target   string `json:"target"`
-	Manifest string `json:"manifest_sha256"`
-	Archive  string `json:"artifact_sha256"`
+	SDK      sdkContract `json:"sdk"`
+	Selector string      `json:"selector"`
+	Target   string      `json:"target"`
+	Manifest string      `json:"manifest_sha256"`
+	Archive  string      `json:"artifact_sha256"`
 }
 
 type sdkLock struct {
 	Settings   toolchain            `json:"settings"`
 	Components map[string]component `json:"components"`
-}
-
-var selectorPattern = regexp.MustCompile(`^(clang|libcxx|el7|el8|musl)@([0-9]+\.[0-9]+\.[0-9]+)-[1-9][0-9]*$`)
-
-func (tc toolchain) inputs() (map[string]component, error) {
-	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
-	if runtime.GOOS != "linux" || arch == "" {
-		return nil, fmt.Errorf("managed SDKs require Linux x86_64 or aarch64")
-	}
-	host := arch + "-unknown-linux-gnu"
-	roots := map[string]string{"x86_64-unknown-linux-gnu": "el7", "aarch64-unknown-linux-gnu": "el8", "x86_64-unknown-linux-musl": "musl", "aarch64-unknown-linux-musl": "musl"}
-	target := tc.Target
-	if target == "" {
-		target = host
-	}
-	if tc.Linkage != "" && tc.Linkage != "shared" && tc.Linkage != "static" {
-		return nil, fmt.Errorf("expected static or shared linkage")
-	}
-	c, r, s := selectorPattern.FindStringSubmatch(tc.Compiler), selectorPattern.FindStringSubmatch(tc.Runtime), selectorPattern.FindStringSubmatch(tc.Sysroot)
-	if c == nil || c[1] != "clang" || r == nil || r[1] != "libcxx" || c[2] != r[2] {
-		return nil, fmt.Errorf("toolchain requires exact clang and libcxx selectors with matching LLVM versions")
-	}
-	pins := map[string]component{"compiler": {Selector: tc.Compiler, Target: host}, "runtime": {Selector: tc.Runtime, Target: target}}
-	if tc.Sysroot != "" || target != host {
-		if s == nil || s[1] != roots[target] {
-			return nil, fmt.Errorf("expected a matching sysroot for %s", target)
-		}
-		pins["sysroot"] = component{Selector: tc.Sysroot, Target: target}
-		pins["sources"] = component{Selector: tc.Runtime, Target: "source"}
-	}
-	return pins, nil
 }
 
 func (c component) base() string { return "releases/" + strings.Replace(c.Selector, "@", "/", 1) }
@@ -91,12 +51,13 @@ func (s store) pinSDK(pins, previous map[string]component) error {
 	}
 	s.registry = sdkURL()
 	releases := map[string]release{}
+	byPath := map[string]component{}
+	for _, pin := range previous {
+		byPath[pin.path()] = pin
+	}
 	for _, name := range keys(pins) {
 		pin := pins[name]
-		if prev, exists := previous[name]; exists && prev.Target == pin.Target && prev.Selector == pin.Selector {
-			if !sha.MatchString(prev.Archive) || !sha.MatchString(prev.Manifest) {
-				return fmt.Errorf("invalid %s digests in tine.lock", name)
-			}
+		if prev, exists := byPath[pin.path()]; exists {
 			pins[name] = prev
 			continue
 		}
@@ -139,6 +100,7 @@ func (s store) pinSDK(pins, previous map[string]component) error {
 				return err
 			}
 			var manifest struct {
+				SDK      sdkContract `json:"sdk"`
 				Schema   string
 				Release  identity
 				Artifact struct {
@@ -157,12 +119,14 @@ func (s store) pinSDK(pins, previous map[string]component) error {
 				!manifest.Artifact.Relocatable {
 				return fmt.Errorf("inconsistent manifest for %s %s", pin.Selector, pin.Target)
 			}
+			pin.SDK = manifest.SDK
 			pin.Archive = a.Artifact.SHA256
 			pin.Manifest = a.Manifest.SHA256
 		}
 		if pin.Archive == "" {
 			return fmt.Errorf("missing target %s for %s", pin.Target, pin.Selector)
 		}
+		byPath[pin.path()] = pin
 		pins[name] = pin
 	}
 	return nil
@@ -175,43 +139,52 @@ func (s store) sdk(tc *toolchain, old *sdkLock, locked bool) (*sdkLock, error) {
 		}
 		return nil, nil
 	}
-	inputs, err := tc.inputs()
+	settings, err := tc.normalized()
 	if err != nil {
 		return nil, err
 	}
-	if locked && (old == nil || old.Settings != *tc) {
+	if locked && (old == nil || !reflect.DeepEqual(old.Settings, settings)) {
 		return nil, fmt.Errorf("missing or stale toolchain in tine.lock")
 	}
 	var previous map[string]component
-	if old != nil {
+	if old != nil && (locked || old.Settings.Targets != nil) {
+		normalized, err := old.Settings.normalized()
+		if err != nil || !reflect.DeepEqual(normalized, old.Settings) {
+			return nil, fmt.Errorf("invalid SDK settings in tine.lock")
+		}
+		if err := old.validate(); err != nil {
+			return nil, err
+		}
+		if locked {
+			return old, nil
+		}
 		previous = old.Components
-		expected, err := old.Settings.inputs()
-		if err != nil || len(previous) != len(expected) {
-			return nil, fmt.Errorf("invalid SDK in tine.lock")
-		}
-		for name, want := range expected {
-			pin := previous[name]
-			if want.Target != pin.Target || want.Selector != pin.Selector {
-				return nil, fmt.Errorf("inconsistent SDK pins or host in tine.lock")
-			}
-		}
 	}
-	if err := s.pinSDK(inputs, previous); err != nil {
+	sdk := &sdkLock{Settings: settings, Components: settings.inputs()}
+	if err := s.pinSDK(sdk.Components, previous); err != nil {
 		return nil, err
 	}
-	return &sdkLock{Settings: *tc, Components: inputs}, nil
+	return sdk, sdk.validate()
 }
 
 func (sdk *sdkLock) config(out *strings.Builder) {
 	if sdk == nil {
 		return
 	}
-	fmt.Fprintf(out, "\n[tine.sdk]\ntarget = %s\n", sdk.Components["runtime"].Target)
-	if sdk.Settings.Linkage != "" {
-		fmt.Fprintf(out, "linkage = %s\n", sdk.Settings.Linkage)
+	write := func(role, key string) {
+		if pin, ok := sdk.Components[key]; ok {
+			fmt.Fprintf(out, "\n%s_url = %s/%s\n%s_sha256 = %s", role, sdkURL(), pin.path(), role, pin.Archive)
+		}
 	}
-	for _, name := range keys(sdk.Components) {
-		pin := sdk.Components[name]
-		fmt.Fprintf(out, "%s_url = %s/%s\n%s_sha256 = %s\n", name, sdkURL(), pin.path(), name, pin.Archive)
+	tc := sdk.Settings
+	fmt.Fprintf(out, "\n[tine.sdk]\ndefault = %s\ntargets = %s", tc.Default, strings.Join(keys(tc.Targets), ","))
+	write("compiler", "compiler")
+	write("sources", "sources")
+	for _, name := range keys(tc.Targets) {
+		t := tc.Targets[name]
+		fmt.Fprintf(out, "\n\n[tine.sdk.%s]\ntriple = %s\nlinkage = %s", name, t.Triple, t.Linkage)
+		write("runtime", "runtime."+name)
+		write("sysroot", "sysroot."+name)
 	}
+	out.WriteByte('\n')
 }

@@ -18,4 +18,4 @@ prelude = bundled
 execution_platforms = prelude//platforms:default
 
 [parser]
-target_platform_detector_spec = target://...->prelude//platforms:default
+target_platform_detector_spec = target://...->//buck/config:default $(config tine.sdk_platforms)

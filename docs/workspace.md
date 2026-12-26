@@ -10,7 +10,9 @@ flags. Leave the runtime, hardening and sanitizer choices to the workspace.
 For [Linux runtime builds](buck2/workspace.md#using-clangup-on-linux),
 declare compiler, runtime and sysroot releases under `[toolchain]` in
 `tine.toml` and run `tine sync`. Use `-m build_runtime` to build the runtime or
-`-m msan` for MemorySanitizer.
+`-m msan` for MemorySanitizer. Name [target platforms](buck2/workspace.md#select-a-target-platform)
+under `[toolchain.targets]` to select the CPU, runtime and sysroot together.
+`tine explain //app:app -m release` shows the active constraints and SDK pins.
 
 ## Connect the cells
 

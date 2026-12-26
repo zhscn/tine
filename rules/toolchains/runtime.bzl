@@ -1,6 +1,7 @@
 """Build a target runtime with the host compiler before configuring C++ actions."""
 
 load("@rules_cppm//:toolchain.bzl", "toolchain_root")
+load("//config:sdk.bzl", "TARGETS", "native_triple", "platform_constraints", "sdk_select")
 load(":common.bzl", _select = "config_value")
 
 def _runtime_cfg_impl(ctx):
@@ -97,9 +98,6 @@ _build = rule(
     },
 )
 
-def native_triple():
-    return ("aarch64" if host_info().arch.is_aarch64 else "x86_64") + "-unknown-linux-gnu"
-
 def sdk_path(value):
     if not value or value.startswith("/"):
         return value
@@ -123,15 +121,37 @@ def _paths(root, triple, sysroot, linkage):
         link.append("-Wl,-rpath-link," + lib)
     return struct(compile = driver + ["-isystem" + root + "/include"], cxx = includes, link = driver + link)
 
+def target_flags(triple, sysroot):
+    return (["--target=" + triple] if triple else []) + (["--sysroot=" + sysroot] if sysroot else [])
+
+def _profile(triple, root, linkage):
+    path = sdk_path(root)
+    return struct(
+        triple = triple,
+        root = path or None,
+        linkage = linkage,
+        flags = target_flags(triple, path),
+        compatible = platform_constraints(triple) if "-linux-" in triple else [],
+    )
+
+def _field(rows, key):
+    if not TARGETS:
+        return getattr(rows["local"], key)
+    return sdk_select({k: getattr(v, key) for k, v in rows.items()})
+
 def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs, linkage, environment):
     if linkage not in ["static", "shared"]:
         fail("runtime_linkage must be static or shared")
-    if prebuilt and not sysroot and triple != native_triple():
+    if not TARGETS and prebuilt and not sysroot and triple != native_triple():
         fail("A cross runtime requires target_triple and sysroot")
-    if environment and (not distribution or not sysroot or not sources or
+    if environment and (not distribution or (not sysroot and not TARGETS) or not sources or
                         any([path.startswith("/") for path in [sysroot, sources, prebuilt] if path])):
         fail("runtime_environment requires artifact inputs for distribution, sysroot, runtime_sources and any runtime_prefix")
-    sysroot = sdk_path(sysroot)
+
+    profiles = {k: _profile(t.triple, ":sdk_sysroot" if t.sysroot else None, t.linkage) for k, t in TARGETS.items()}
+    if not profiles:
+        profiles = {"local": _profile(triple, sysroot, linkage)}
+
     prebuilt = sdk_path(prebuilt)
     config = get_root_cell_name() + "//buck/config:"
     # Select the MSan variant before dropping application-only constraints.
@@ -139,7 +159,7 @@ def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs
         name = "runtime_cfg",
         ignore = [config + axis for axis in [
             "compilation_mode", "coverage", "exceptions", "hardening", "lto", "non_cascading",
-            "rtti", "runtime", "sanitizer", "split_dwarf",
+            "rtti", "runtime", "sanitizer", "split_dwarf", "stdlib", "linker", "rtlib", "unwindlib",
         ]],
     )
     local_src = sources if sources and sources.startswith("/") else None
@@ -148,27 +168,38 @@ def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs
         distribution = distribution,
         src = None if local_src else sources,
         local_src = local_src,
-        triple = triple,
-        sysroot = sysroot or None,
+        triple = _field(profiles, "triple"),
+        sysroot = _field(profiles, "root"),
         environment = environment,
         jobs = jobs,
     )
     _build(name = "runtime_base", **args)
-    _build(name = "runtime_msan", linkage = linkage, seed = prebuilt or "$(location :runtime_base)", **args)
+    _build(name = "runtime_msan", linkage = _field(profiles, "linkage"), seed = prebuilt or "$(location :runtime_base)", **args)
     _selected(name = "runtime", runtime = _select("sanitizer", {"memory": ":runtime_msan"}, ":runtime_base"))
 
-    built = _paths("$(location :runtime)", triple, sysroot, linkage)
-    default = _paths(prebuilt, triple, sysroot, linkage) if prebuilt else struct(compile = [], cxx = [], link = [])
+    built = {k: _paths("$(location :runtime)", p.triple, p.root, p.linkage) for k, p in profiles.items()}
+    default = {k: _paths(prebuilt, p.triple, p.root, p.linkage) for k, p in profiles.items()} if prebuilt else {}
 
-    def choose(source, normal):
-        return _select("sanitizer", {"memory": source}, _select("runtime", {"source": source}, normal))
+    def choose(source, normal, msan = None):
+        return _select("sanitizer", {"memory": msan if msan != None else source}, _select("runtime", {"source": source}, normal))
+
+    def flags(key):
+        return choose(_field(built, key), _field(default, key) if default else [])
 
     def select_runtime(managed, host):
         return managed if prebuilt else choose(managed, host)
 
     return struct(
-        compile = choose(built.compile, default.compile),
-        cxx = choose(built.cxx, default.cxx),
-        link = choose(built.link, default.link),
+        info = {
+            "profile": sdk_select({k: k for k in TARGETS}) if TARGETS else "",
+            "triple": _field(profiles, "triple"),
+            "linkage": select_runtime(_field(profiles, "linkage"), ""),
+            "strategy": choose("source", "prebuilt" if prebuilt else "system", "msan"),
+        },
+        target = _field(profiles, "flags"),
+        compatible = _field(profiles, "compatible"),
+        compile = flags("compile"),
+        cxx = flags("cxx"),
+        link = flags("link"),
         select_runtime = select_runtime,
     )

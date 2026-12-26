@@ -35,6 +35,13 @@ pin exact compiler and runtime releases in `[toolchain]` in `tine.toml`.
 Use a matching target and sysroot for cross-compilation or source builds.
 Run `tine sync` and commit the lock. The default linkage is static.
 Choose shared linkage when deploying the corresponding DSOs.
+For multiple targets, name `[toolchain.targets.<name>]` tables with
+`triple`, `sysroot` and optional `linkage`, and set `toolchain.default`.
+Use `-m <name>` to select the SDK, CPU and OS together. Route the target
+platform detector through `//buck/config:default` as in the starter.
+Keep the language standard in `cpp_toolchains()`. Check
+`tine explain //app:app -m release -m msan --json` for the selected
+runtime, seed, projected constraints and active lock digests.
 Set `runtime_environment` in `cpp_toolchains()` only for tracked inputs
 and a known host tool environment shared with the worker. Use `-m build_runtime` to build the complete runtime.
 On glibc Linux, `-m msan` selects instrumented libc++ automatically.

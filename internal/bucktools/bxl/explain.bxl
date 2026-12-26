@@ -1,0 +1,41 @@
+"""Read the configured toolchain and its actual runtime transition, without building artifacts."""
+
+def _axes(node):
+    cfg = node.configuration_info()
+    return {str(k): str(v.label) for k, v in cfg.constraints.items()} if cfg else {}
+
+def _explain(ctx):
+    target = ctx.configured_targets(ctx.cli_args.target, modifiers = ctx.modifiers)
+    axes = _axes(target)
+    tools = [
+        node
+        for node in ctx.cquery().deps(target)
+        if str(node.label.raw_target()) == "toolchains//:cxx" and _axes(node) == axes
+    ]
+    if len(tools) != 1 or tools[0].get_attr("runtime_info") == None:
+        fail("Expected a C++ target configured with the Tine toolchain")
+    ctx.analysis(tools[0])
+    info = tools[0].get_attr("runtime_info")
+    result = {
+        "target": str(target.label),
+        "constraints": axes,
+        "runtime": info,
+        "archives": [],
+    }
+    for dep in ctx.cquery().deps(tools[0]):
+        label = str(dep.label.raw_target())
+        if label.startswith("toolchains//:archive_"):
+            result["archives"].append(dep.get_attr("sha256"))
+        if label == "toolchains//:runtime_msan" or (label == "toolchains//:runtime_base" and info["strategy"] == "source"):
+            retained = _axes(dep)
+            result["projected"] = retained
+            result["removed"] = {k: v for k, v in axes.items() if k not in retained}
+            seed = dep.get_attr("seed")
+            if seed:
+                result["seed"] = str(seed)
+    ctx.output.print_json(result)
+
+explain = bxl_main(
+    impl = _explain,
+    cli_args = {"target": cli_args.target_label()},
+)

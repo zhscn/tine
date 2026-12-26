@@ -64,6 +64,8 @@ pinned GoogleTest archive from GitHub.
 export TINE_RULES_CPPM=/path/to/rules_cppm
 export BUCK2="$PWD/starter/common/buck2"
 export LLVM_PREFIX=/opt/llvm
+go build -o ./out/bin/tine .
+export PATH="$PWD/out/bin:$PATH"
 go test -tags integration ./...
 cd tests/integration
 python3 ci.py
@@ -71,11 +73,15 @@ python3 ci.py
 
 Run `python3 sdk.py` from `tests/integration/` on x86-64 Linux with
 `tine`, `nativelink`, `qemu-aarch64`, CMake, Ninja and zstd on `PATH` to test
-SDK locking, static and shared links for all four Linux targets,
+one lock across all four Linux targets, CPU selection, switching back to
+a previous configuration, static and shared links, runtime projection,
 cross-workspace cache reuse, worker execution and MSan against a release.
 Set `TINE_SDK_URL` for a staging mirror. The [SDK suite](../../tests/integration/sdk.py)
 owns the runtime source build. The ordinary compiler matrix can run
-independently of published split SDKs.
+independently of published split SDKs. Its `test_sdk_projection` uses
+`aquery` with unreachable archive URLs to compare runtime action identities
+and downloads across application presets. The release suite checks actual
+execution and cache reuse.
 
 [The local CI suite](../../tests/integration/ci.py) fails on skips. It creates disposable
 consumers of the rule cell and uses `BUCK2` and `LLVM_PREFIX` from

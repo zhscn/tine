@@ -11,6 +11,8 @@ names = {
 }
 required = {
     "test_starter",
+    "test_sdk_projection",
+    "test_explain_local_runtime",
     "test_module_flags",
     "test_unit_outputs",
     "test_split_dwarf",

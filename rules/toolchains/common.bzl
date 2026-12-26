@@ -80,6 +80,7 @@ _configured_toolchain = rule(
     is_toolchain_rule = True,
     attrs = {
         "upload": attrs.bool(),
+        "runtime_info": attrs.dict(attrs.string(), attrs.string()),
         "base": attrs.toolchain_dep(providers = [CxxToolchainInfo, CxxPlatformInfo]),
         "prefix": attrs.option(attrs.string(), default = None),
         "distribution": attrs.option(attrs.exec_dep(), default = None),
@@ -90,11 +91,12 @@ _configured_toolchain = rule(
     },
 )
 
-def configured_toolchain(prefix = None, distribution = None, gcc = False, runtime_dependency_handling = None):
+def configured_toolchain(prefix = None, distribution = None, gcc = False, runtime_dependency_handling = None, runtime_info = {}):
     _configured_toolchain(
         name = "cxx",
         base = ":cxx_base",
         upload = shared_cache(),
+        runtime_info = runtime_info,
         runtime_dependency_handling = runtime_dependency_handling,
         prefix = prefix,
         distribution = distribution,

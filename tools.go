@@ -328,3 +328,17 @@ func writeModuleReport(report *cxxmodules.Report, asJSON bool, stdout, stderr io
 	}
 	return nil
 }
+
+func newExplainCommand() *cobra.Command {
+	var opts buckSelection
+	cmd := &cobra.Command{Use: "explain <label>", Short: "Show the configured C++ runtime, constraints and SDK inputs", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		workspace, err := opts.workspace(cmd, args)
+		if err != nil {
+			return err
+		}
+		return workspace.Explain(args[0], opts.JSON)
+	}}
+	addBuckModifiers(cmd, &opts)
+	cmd.Flags().BoolVar(&opts.JSON, "json", false, "Emit machine-readable JSON output")
+	return cmd
+}

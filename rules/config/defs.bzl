@@ -13,6 +13,7 @@ load(
 load("@prelude//cfg/modifier:types.bzl", "ModifierPackageLocation")
 
 load(":backend.bzl", "CONSTRAINTS", "backend_aliases")
+load(":sdk.bzl", "DEFAULT", "TARGETS", "sdk_modifiers")
 
 def _expand(entries, presets):
     return [label for entry in entries for label in resolve_alias(entry, presets)]
@@ -39,6 +40,10 @@ def cpp_aliases(aliases = {}):
         "no_coverage": config + "coverage[off]",
     }
     defaults.update(backend_aliases(config))
+    for name in TARGETS:
+        if name in defaults or name in aliases:
+            fail("SDK target conflicts with modifier alias: " + name)
+        defaults[name] = sdk_modifiers(name)
     # Overrides can extend a built-in preset. New aliases see the replacements
     # regardless of the order in which the project declares them.
     builtins = struct(**defaults)
@@ -72,6 +77,15 @@ def cpp_config(aliases = {}, defaults = []):
 
 def cpp_constraints():
     """Declare shared configuration axes in the workspace's //buck/config package."""
+    if TARGETS:
+        native.constraint(name = "sdk", default = "_exec", values = ["_exec"] + list(TARGETS), visibility = ["PUBLIC"])
+        for name in TARGETS:
+            native.platform(name = "sdk-" + name, constraint_values = sdk_modifiers(name), visibility = ["PUBLIC"])
+    native.configuration_alias(
+        name = "default",
+        actual = ":sdk-" + DEFAULT if TARGETS else "prelude//platforms:default",
+        visibility = ["PUBLIC"],
+    )
     for axis, choices in CONSTRAINTS.items():
         native.constraint(name = axis, default = choices[0], values = choices, visibility = ["PUBLIC"])
 

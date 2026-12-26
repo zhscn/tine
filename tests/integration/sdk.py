@@ -1,5 +1,6 @@
 """Test the published component contract, including local and worker builds."""
 
+import json
 import os
 import subprocess
 import sys
@@ -18,26 +19,119 @@ runtime = "libcxx@23.1.8-1"
 class SDK(remote.Remote):
     def test_linux_targets(self):
         self.replace("app/main.cc", "import math;", "import math;\nimport std.compat;")
-        # Keep the daemon and output tree when changing targets and linkages.
-        for triple, root in (
-            ("x86_64-unknown-linux-gnu", "el7@2.17.0-1"),
-            ("aarch64-unknown-linux-gnu", "el8@2.28.0-1"),
-            ("aarch64-unknown-linux-musl", "musl@1.2.5-1"),
-            ("x86_64-unknown-linux-musl", "musl@1.2.5-1"),
+        self.replace(
+            "app/BUCK",
+            '    name = "app",',
+            """
+            name = "app",
+            preprocessor_flags = select({
+                "prelude//cpu:arm64": ["-DEXPECT_ARM=1"],
+                "prelude//cpu:x86_64": ["-DEXPECT_ARM=0"],
+            }),""",
+        )
+        self.replace(
+            "app/main.cc",
+            "int main()",
+            """
+            #if EXPECT_ARM != defined(__aarch64__)
+            #error Buck2 and Clang selected different CPUs
+            #endif
+            int main()""",
+        )
+        profiles = {}
+        data = LLVM + 'default = "arm64"\n'
+        for name, triple, root in (
+            ("x86_64", "x86_64-unknown-linux-gnu", "el7@2.17.0-1"),
+            ("arm64", "aarch64-unknown-linux-gnu", "el8@2.28.0-1"),
+            ("arm_musl", "aarch64-unknown-linux-musl", "musl@1.2.5-1"),
+            ("x86_musl", "x86_64-unknown-linux-musl", "musl@1.2.5-1"),
         ):
             for mode in ("static", "shared"):
-                with self.subTest(target=triple, linkage=mode):
-                    self.write(
-                        "tine.toml",
-                        LLVM + f'target="{triple}"\nsysroot="{root}"\nlinkage="{mode}"',
-                    )
-                    subprocess.run(["tine", "sync"], cwd=self.work, check=True)
-                    exe = self.output("//app:app")
-                    self.run_target(exe, triple, mode)
+                key = name if mode == "static" else name + "_shared"
+                profiles[key] = triple, mode
+                data += f'[toolchain.targets.{key}]\ntriple="{triple}"\nsysroot="{root}"\nlinkage="{mode}"\n'
+        self.write("tine.toml", data)
+        subprocess.run(["tine", "sync"], cwd=self.work, check=True)
+        lock = (self.work / "tine.lock").read_bytes()
+        for args, strategy, roles in (
+            ([], "prebuilt", {"compiler", "sysroot", "runtime"}),
+            (
+                ["-m", "build_runtime"],
+                "source",
+                {"compiler", "sysroot", "runtime_source"},
+            ),
+            (
+                ["-m", "release", "-m", "msan"],
+                "msan",
+                {"compiler", "sysroot", "runtime", "runtime_source"},
+            ),
+        ):
+            result = json.loads(
+                subprocess.check_output(
+                    ["tine", "explain", "//app:app", "--json", "-m", "x86_64", *args],
+                    cwd=self.work,
+                )
+            )
+            self.assertEqual(result["runtime"]["strategy"], strategy)
+            self.assertEqual(result["runtime"]["profile"], "x86_64")
+            self.assertEqual({p["role"] for p in result["inputs"]}, roles)
+            for pin in result["inputs"]:
+                self.assertIn(pin["manifest_sha256"].encode(), lock)
+                self.assertIn(pin["artifact_sha256"].encode(), lock)
+            if strategy == "msan":
+                self.assertIn("sdk_runtime", result["seed"])
+                self.assertIn("root//buck/config:lto", result["removed"])
+                self.assertIn("root//buck/config:sdk", result["projected"])
+        self.buck2(
+            "build",
+            "//app:app",
+            "-m",
+            "x86_musl",
+            "-m",
+            "msan",
+            error="MSan requires a glibc sysroot",
+        )
+        # A C++ generator must execute on the host even with an ARM default.
+        self.write(
+            "gen/BUCK",
+            """
+            cxx_binary(name="tool", srcs=["tool.cc"])
+            genrule(name="check", out="check", cmd="$(exe :tool) > $OUT")
+        """,
+        )
+        self.write(
+            "gen/tool.cc",
+            """
+            #ifndef __x86_64__
+            #error Unexpected execution platform
+            #endif
+            #include <cstdio>
+            int main() { std::puts("host"); }
+        """,
+        )
+        self.assertEqual(self.output("//gen:check").read_text().strip(), "host")
+        self.buck2("build", "//app:app?arm64", "//app:app?x86_64")
+        initial = self.output("//app:app")
+        self.run_target(initial, *profiles["arm64"])
+        for key, (triple, mode) in profiles.items():
+            with self.subTest(target=triple, linkage=mode):
+                exe = self.output("//app:app", "-m", key)
+                self.run_target(exe, triple, mode, "-m", key)
+        self.assertEqual(initial, self.output("//app:app"))
+        self.assertEqual(self.actions(), [])
+        self.assertEqual(lock, (self.work / "tine.lock").read_bytes())
+        self.run_target(
+            self.output(
+                "//app:app", "--target-platforms", "root//buck/config:sdk-x86_64"
+            ),
+            *profiles["x86_64"],
+            "-m",
+            "x86_64",
+        )
 
-    def run_target(self, exe, target, mode):
-        sysroot = self.output("toolchains//:sdk_sysroot")
-        lib = self.output("toolchains//:sdk_runtime") / "lib" / target
+    def run_target(self, exe, target, mode, *flags):
+        sysroot = self.output("toolchains//:sdk_sysroot", *flags)
+        lib = self.output("toolchains//:sdk_runtime", *flags) / "lib" / target
         dynamic = subprocess.check_output(["readelf", "-d", exe], text=True)
         self.assertEqual("libc++.so.1" in dynamic, mode == "shared")
         musl = target.endswith("-musl")
@@ -87,6 +181,30 @@ class SDK(remote.Remote):
             actions = self.executors("build", mode, "//app:app", "-m", "msan")
             self.assertEqual(actions.get("llvm_runtime"), {expected}, actions)
             self.assert_program("//app:app", 0, mode, "-m", "msan")
+            if expected == "Local":
+                with (self.work / "buck/config/BUCK").open("a") as config:
+                    config.write(
+                        '\nconstraint(name="app_mode", values=["a","b"], default="a", visibility=["PUBLIC"])\n'
+                    )
+                for variant in (
+                    "debug",
+                    "release",
+                    "no_rtti",
+                    "thin_lto",
+                    "llvm_runtime",
+                    "root//buck/config:app_mode[a]",
+                    "root//buck/config:app_mode[b]",
+                ):
+                    actions = self.executors(
+                        "build",
+                        mode,
+                        "toolchains//:runtime",
+                        "-m",
+                        "msan",
+                        "-m",
+                        variant,
+                    )
+                    self.assertNotIn("llvm_runtime", actions, (variant, actions))
 
         # Materialize the same pins for the local directory input tests.
         env = os.environ.copy()

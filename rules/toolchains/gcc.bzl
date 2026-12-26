@@ -53,7 +53,7 @@ def gcc_toolchains(
         link_flags = ["-fuse-ld=bfd"] + common + link_flags,
         visibility = ["PUBLIC"],
     )
-    configured_toolchain(gcc = True, runtime_dependency_handling = runtime_dependency_handling)
+    configured_toolchain(gcc = True, runtime_dependency_handling = runtime_dependency_handling, runtime_info = {"compiler": "gcc", "standard": standard, "strategy": "system"})
     module_toolchain(
         name = "modules",
         prefix = prefix,

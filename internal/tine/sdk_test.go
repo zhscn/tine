@@ -23,17 +23,32 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 	must(t, writeFile(manifestFile, []byte(data)))
 	m, err := parseManifest([]byte(data))
 	must(t, err)
-	pins, err := m.Toolchain.inputs()
+	tc, err := m.Toolchain.normalized()
 	must(t, err)
+	pins := tc.inputs()
 	type obj = map[string]any
 	artifacts := map[string][]obj{}
-	for _, pin := range pins {
+	for key, pin := range pins {
+		role, _, _ := strings.Cut(key, ".")
+		contract := sdkContract{Role: role}
+		switch role {
+		case "compiler":
+			contract.Driver = "clang"
+		case "runtime", "sources":
+			contract.Compiler, contract.CompilerVersion = "clang", "23.1.8"
+			if role == "sources" {
+				contract.Role = "runtime_source"
+			} else {
+				contract.Sysroot, contract.SysrootVersion = "el8", "2.28.0"
+				contract.Linkages = []string{"static", "shared"}
+			}
+		}
 		name, ver, _ := strings.Cut(pin.Selector, "@")
 		version, revision, _ := strings.Cut(ver, "-")
 		id := obj{"component": name, "version": version, "release": int(revision[0] - '0')}
 		archive := obj{"key": pin.path(), "size": 42, "sha256": digest([]byte(pin.path()))}
 		manifest := encoded(obj{
-			"schema": "clangup.artifact/v2", "release": id, "runtime_requirements": obj{"triple": pin.Target},
+			"schema": "clangup.artifact/v2", "sdk": contract, "release": id, "runtime_requirements": obj{"triple": pin.Target},
 			"artifact": obj{"name": "component.tar.zst", "size": 42, "sha256": archive["sha256"], "compression": "tar.zst", "payload_root": "prefix", "relocatable": true},
 		})
 		key := filepath.Join(filepath.Dir(pin.path()), "manifest.json")
@@ -52,7 +67,8 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 	must(t, Run("sync", Options{Locked: true, Offline: true}))
 	config := read(t, cellFile)
 	for name, pin := range pins {
-		if !strings.Contains(config, fmt.Sprintf("%s_sha256 = %s", name, digest([]byte(pin.path())))) {
+		role, _, _ := strings.Cut(name, ".")
+		if !strings.Contains(config, fmt.Sprintf("%s_sha256 = %s", role, digest([]byte(pin.path())))) {
 			t.Fatal(config)
 		}
 	}
@@ -62,7 +78,30 @@ func TestSDKLockAndOfflineReplay(t *testing.T) {
 	if !strings.Contains(read(t, cellFile), "linkage = shared") {
 		t.Fatal("missing linkage")
 	}
+	var archives []string
+	for _, pin := range pins {
+		archives = append(archives, digest([]byte(pin.path())))
+	}
+	active, err := ActiveSDK(".", "single", tc.Targets["single"].Triple, "shared", archives)
+	must(t, err)
+	if len(active) != len(archives) {
+		t.Fatal(active)
+	}
+	_, err = ActiveSDK(".", "single", tc.Targets["single"].Triple, "static", archives)
+	wantErr(t, err, "differs")
+	archives[0] = digest([]byte("other"))
+	_, err = ActiveSDK(".", "single", tc.Targets["single"].Triple, "shared", archives)
+	wantErr(t, err, "differ")
 	original := read(t, lockFile)
+	for _, test := range []struct{ from, to, want string }{
+		{`"compiler_version": "23.1.8"`, `"compiler_version": "22.1.8"`, "requires clang"},
+		{`"sysroot_version": "2.28.0"`, `"sysroot_version": "2.29.0"`, "requires sysroot"},
+		{`"driver": "clang"`, `"driver": "gcc"`, "Clang driver"},
+		{`"role": "runtime_source"`, `"role": "runtime"`, "expected SDK role"},
+	} {
+		must(t, writeFile(lockFile, []byte(strings.ReplaceAll(original, test.from, test.to))))
+		wantErr(t, Run("sync", Options{Locked: true, Offline: true}), test.want)
+	}
 	must(t, writeFile(lockFile, []byte(strings.Replace(original, digest([]byte(pins["compiler"].path())), "bad", 1))))
 	wantErr(t, Run("check", Options{}), "digests")
 	must(t, writeFile(lockFile, []byte(original)))
@@ -83,5 +122,54 @@ func TestRootOverride(t *testing.T) {
 	must(t, err)
 	if l.Packages["b"].Version != "2" {
 		t.Fatal(l)
+	}
+}
+
+func TestNamedSDKTargets(t *testing.T) {
+	if hostTriple() == "" {
+		t.Skip("managed SDKs on Linux")
+	}
+	const triple = "aarch64-unknown-linux-gnu"
+	tc := toolchain{Compiler: "clang@23.1.8-1", Runtime: "stdlib@1.0.0-3", Default: "arm", Linkage: "shared", Targets: map[string]sdkTarget{
+		"native": {Triple: hostTriple(), Linkage: "static"},
+		"arm":    {Triple: triple, Sysroot: "future_root@4.5.6-7"},
+	}}
+	normalized, err := tc.normalized()
+	must(t, err)
+	if normalized.Targets["arm"].Linkage != "shared" || normalized.Targets["native"].Linkage != "static" {
+		t.Fatal(normalized)
+	}
+	pins := normalized.inputs()
+	if len(pins) != 5 || pins["compiler"].Target != hostTriple() || pins["sysroot.arm"].Target != triple {
+		t.Fatal(pins)
+	}
+	for k, p := range pins {
+		role, _, _ := strings.Cut(k, ".")
+		if role == "sources" {
+			role = "runtime_source"
+		}
+		p.SDK = sdkContract{Role: role, Driver: "clang", Compiler: "clang", CompilerVersion: "23.1.8", Linkages: []string{"static", "shared"}, Sysroot: "future_root", SysrootVersion: "4.5.6"}
+		p.Manifest, p.Archive = digest([]byte(p.path())), digest([]byte(p.path()))
+		pins[k] = p
+	}
+	sdk := sdkLock{Settings: normalized, Components: pins}
+	must(t, sdk.validate())
+	p := pins["runtime.arm"]
+	p.SDK.Linkages = []string{"static"}
+	pins["runtime.arm"] = p
+	wantErr(t, sdk.validate(), "shared linkage")
+	for _, edit := range []func(*toolchain){
+		func(tc *toolchain) { tc.Default = "" },
+		func(tc *toolchain) { tc.Sysroot = "another@1.2.3-1" },
+		func(tc *toolchain) { tc.Target = "../invalid" },
+		func(tc *toolchain) { tc.Runtime = "libcxx@latest" },
+		func(tc *toolchain) { tc.Targets = map[string]sdkTarget{"arm": {Triple: "../../unsafe"}} },
+		func(tc *toolchain) { tc.Targets = map[string]sdkTarget{"arm": {Triple: "aarch64-unknown-linux-musl"}} },
+	} {
+		bad := tc
+		edit(&bad)
+		if _, err := bad.normalized(); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
 	}
 }

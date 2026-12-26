@@ -69,6 +69,10 @@ class Incremental:
         build(2)
         self.assertFalse(self.read("//local:m[plan]")["extra.cc"]["bmi"])
 
+        self.replace("local/extra.cc", "return 20", "return 30")
+        build(2)
+        self.assert_units(["extra.cc"], ["extra.cc"])
+
         self.replace("local/BUCK", 'glob(["*.h","*.hh"])', '["local.h"]')
         self.buck2(
             "build", target, error="Undeclared C++ input 'local/detail value.hh'"

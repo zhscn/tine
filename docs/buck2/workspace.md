@@ -89,13 +89,69 @@ and package preparation. Buck2 needs its own local inputs for an offline
 build. Set `TINE_SDK_URL` to a trusted HTTP(S) mirror of the release tree
 before sync to use a different origin.
 
-A lock describes one Linux host and one target. Omit `target` and
-`sysroot` to use the host glibc and development headers. To cross-compile
-or build the runtime from source, specify a matching sysroot. Use `el7`
-on x86-64 GNU, `el8` on AArch64 GNU or `musl` for either musl target.
-The compiler and runtime require the same upstream LLVM version. When
-a sysroot is present Tine also pins the runtime's `source` package.
-Treat it as executable build code.
+Tine reads the `sdk` contract from each verified clangup manifest. It
+checks roles, the driver family, required compiler and sysroot versions,
+target triples and supported linkage. The lock keeps those requirements
+for offline checks. A package revision can change independently of its
+upstream version. A target with a sysroot also pins the runtime source
+archive. Treat that archive as executable build code.
+
+### Select a target platform
+
+A lock selects one Linux host compiler and one or more target configurations.
+For a single native target, omit `target` and `sysroot` to use the host
+glibc and development headers. For a cross build or a source runtime, supply
+the matching sysroot. The short form above defines one target named `single`.
+
+To build for several platforms with the same compiler and runtime release,
+replace the top-level `target` and `sysroot` with named tables. Choose a
+`default` when there is more than one table. A target inherits the workspace
+`linkage`, which defaults to `static`. Target names also serve as modifier
+aliases. Use lowercase letters, digits, underscores and hyphens, start with
+a letter and avoid `default` and existing aliases.
+
+```toml
+[toolchain]
+compiler = "clang@23.1.8-1"
+runtime = "libcxx@23.1.8-1"
+default = "x86_64"
+
+[toolchain.targets.x86_64]
+triple = "x86_64-unknown-linux-gnu"
+sysroot = "el7@2.17.0-1"
+
+[toolchain.targets.arm64]
+triple = "aarch64-unknown-linux-gnu"
+sysroot = "el8@2.28.0-1"
+
+[toolchain.targets.arm_musl]
+triple = "aarch64-unknown-linux-musl"
+sysroot = "musl@1.2.5-1"
+linkage = "shared"
+```
+
+```sh
+tine sync
+./buck2 build //app:app -m arm64 -m release
+./buck2 build '//app:app?x86_64' '//app:app?arm64'
+./buck2 build //app:app --target-platforms root//buck/config:sdk-arm_musl
+tine explain //app:app -m arm64 -m release --json
+```
+
+Switching targets leaves the lock untouched. Each alias sets the SDK,
+Prelude CPU and OS constraints together. For example, `prelude//cpu:arm64`
+matches the same target Clang sees as `aarch64`. The execution platform
+continues to select the host compiler and build tools. Include a native
+GNU profile when the build also compiles C++ generators for the host.
+
+The starter routes `[parser] target_platform_detector_spec` through
+`//buck/config:default` and appends `$(config tine.sdk_platforms)` for cells
+created by `tine sync`. Keep the execution platform separate. When updating
+an existing workspace, refresh `buck/tine` with `tine update-rules`, copy
+the [starter's detector settings](../../starter/common/.buckconfig) for
+your cells and run `tine sync` to refresh the lock and generated settings.
+
+### Use a local SDK
 
 For independently provisioned installations, omit `[toolchain]` and
 set `[rules_cppm] llvm_prefix` in `.buckconfig.local`. In
@@ -104,7 +160,10 @@ set `[rules_cppm] llvm_prefix` in `.buckconfig.local`. In
 to `cpp_toolchains()`. Use versioned absolute paths or Buck2 labels for
 the runtime and sysroot directories. A source input can also be a tracked
 archive such as `"source.tar.zst"`. Use `distribution` for a compiler
-directory supplied by a Buck2 target.
+directory supplied by a Buck2 target. When setting a Linux cross triple
+manually, supply a Buck2 target platform or CPU modifier matching it,
+such as `-m 'prelude//cpu/constraints:cpu[arm64]'` for AArch64. The
+toolchain rejects conflicting CPU and OS constraints.
 
 ### Build a runtime on demand
 
@@ -145,8 +204,11 @@ separately. Use `@cache` for local execution with shared results or
 
 Buck2 selects the ordinary or MSan runtime before discarding application
 settings such as debug symbols, hardening and LTO from the runtime build.
-Changing those settings can reuse the runtime while the standard module
-BMIs still follow the application's configuration. The toolchain puts
+CPU, OS, SDK selection and project-defined constraints survive this
+transition. SDK archive rules unpack each digest on the execution
+platform so that application flags do not change those paths. Standard
+library BMIs follow the full application configuration. The language
+standard comes from `cpp_toolchains(standard = "23")`. The toolchain puts
 the selected runtime's `-B` directory first for Clang's module manifest
 query and links against that same directory with `-L`. When diagnosing an
 unexpected `import std`, inspect `./buck2 log what-ran` for `cpp_std` and
@@ -353,7 +415,7 @@ you need and run `./buck2 clean` before rebuilding.
 
 The sample registers the bundled local execution platform. A generator
 referenced by `$(exe :generator)` runs in that configuration. The generated
-C++ sources follow the consuming configuration. Set `target_triple` and
+C++ sources follow the consuming configuration. Use a [named SDK target](#select-a-target-platform) or set `target_triple` and
 `sysroot` together in `cpp_toolchains` when selecting a target for the
 scanner, compiler and linker. Choose a compiler with the
 corresponding backend and a compatible runtime.

@@ -13,6 +13,12 @@ AddressSanitizer. `./buck2 build //app:app -m release` selects the release
 settings for the application and all its ordinary dependencies. Use the
 same modifiers for [editor commands and diagnostics](tools.md).
 
+With [named SDK targets](workspace.md#select-a-target-platform),
+`-m arm64 -m release` selects the `arm64` profile and release flags.
+The SDK choice also supplies the CPU and OS constraints used in `select()`.
+Keep `standard` on `cpp_toolchains()`. The language mode affects module
+compilation while the runtime recipe uses its own language settings.
+
 ## Compilation modes and presets
 
 Use `-m dbg`, `-m opt` or `-m fastbuild` to select a compilation mode.

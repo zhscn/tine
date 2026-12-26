@@ -665,6 +665,9 @@ genrule(
         self.use_starter()
         self.git_cell("calc", library, revision)
         self.replace(
+            ".buckconfig", "->//buck/config:default", "->prelude//platforms:default"
+        )
+        self.replace(
             ".buckconfig",
             "target_platform_detector_spec = ",
             "target_platform_detector_spec = target:calc//...->prelude//platforms:default ",
