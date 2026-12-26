@@ -11,32 +11,35 @@ from pathlib import Path
 
 class Runtime:
     def test_sdk_projection(self):
-        # The action graph must be queryable before any SDK payload is available.
-        def archive(role, digit):
-            return f"{role}_url = https://invalid.example/sdk/{role}.tar.zst\n{role}_sha256 = {digit * 64}\n"
-
-        config = (
-            "[tine.sdk]\ntargets = arm,host,native\ndefault = arm\n"
-            + archive("compiler", "1")
-            + archive("sources", "2")
-            + "[tine.sdk.arm]\ntriple = aarch64-unknown-linux-gnu\nlinkage = static\n"
-            + archive("runtime", "3")
-            + archive("sysroot", "4")
-            + "[tine.sdk.host]\ntriple = x86_64-unknown-linux-gnu\nlinkage = shared\n"
-            + archive("runtime", "5")
-            + archive("sysroot", "6")
-            + "[tine.sdk.native]\ntriple = x86_64-unknown-linux-gnu\nlinkage = static\n"
-            + archive("runtime", "5")
-        )
         self.write(
-            ".buckconfig.d/tine",
-            config
-            + """
-[tine]
-sdk_platforms = target:vendor_lib//...->//buck/config:default
-[cells]
-vendor_lib = vendor/lib
-""",
+            "buck/rules_cpp_toolchain/config/targets.bzl",
+            """
+            TARGETS = {
+                "arm": struct(triple="aarch64-unknown-linux-gnu", sysroot=":el8", runtime=":arm_runtime", cpu="armv8-a"),
+                "host": struct(triple="x86_64-unknown-linux-gnu", sysroot=":el7", runtime=":host_runtime", linkage="shared"),
+                "native": struct(triple="x86_64-unknown-linux-gnu", sysroot=None, runtime=":host_runtime"),
+            }
+            """,
+        )
+        archives = ("clang", "source", "arm_runtime", "el8", "host_runtime", "el7")
+        self.write(
+            "buck/toolchains/BUCK",
+            "\n".join(
+                [
+                    'load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")',
+                    *(
+                        f'http_archive(name="{name}", urls=["https://invalid.example/{name}.tar.zst"], sha256="{i}" * 64)'
+                        for i, name in enumerate(archives, 1)
+                    ),
+                    'cpp_toolchains(distribution=":clang", runtime_sources=":source")',
+                ]
+            ),
+        )
+        self.replace(".buckconfig", "[cells]", "[cells]\nvendor_lib = vendor/lib")
+        self.replace(
+            ".buckconfig",
+            "target_platform_detector_spec = ",
+            "target_platform_detector_spec = target:vendor_lib//...->//buck/config:default ",
         )
         self.write(
             "platform/BUCK",
@@ -143,6 +146,10 @@ vendor_lib = vendor/lib
         report = json.loads(output)
         self.assertEqual(report["runtime"]["strategy"], "system")
         self.assertEqual(report["runtime"]["standard"], "20")
+        self.assertEqual(report["settings"]["compilation_mode"], "debug")
+        self.assertEqual(report["settings"]["stdlib"], "libc++")
+        self.assertEqual(report["settings"]["linker"], "lld")
+        self.assertEqual(report["runtime"]["unwindlib"], "libgcc")
         self.assertNotIn("inputs", report)
         self.assertNotIn("projected", report)
 
@@ -257,7 +264,7 @@ vendor_lib = vendor/lib
         self.assertNotIn("-fPIE", args)
         self.write(
             "buck/toolchains/BUCK",
-            f'''load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+            f'''load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
 cpp_toolchains(runtime_prefix="{seed}", runtime_linkage="shared")
 ''',
         )

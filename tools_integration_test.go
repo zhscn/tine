@@ -14,16 +14,10 @@ import (
 	"testing"
 )
 
-// Exercise the same external cell a standalone consumer loads. The checkout
-// supplies the rules. The template supplies the workspace.
 func TestBuckToolsIntegration(t *testing.T) {
-	rules := os.Getenv("TINE_RULES_CPPM")
-	if rules == "" {
-		t.Skip("set TINE_RULES_CPPM to a rules_cppm checkout")
-	}
 	work := t.TempDir()
 	root := filepath.Join(work, "demo")
-	if err := createProject(root, rules, "local", false); err != nil {
+	if err := createProject(root, false); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
@@ -83,7 +77,7 @@ exec python3 "$@"`)
 	if err := os.Chmod("bootstrap", 0755); err != nil {
 		t.Fatal(err)
 	}
-	write("buck/toolchains/BUCK", `load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+	write("buck/toolchains/BUCK", `load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
 load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
 
 cpp_toolchains(register_python = False)

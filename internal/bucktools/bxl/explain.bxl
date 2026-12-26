@@ -19,13 +19,11 @@ def _explain(ctx):
     result = {
         "target": str(target.label),
         "constraints": axes,
+        "settings": tools[0].get_attr("settings"),
         "runtime": info,
-        "archives": [],
     }
     for dep in ctx.cquery().deps(tools[0]):
         label = str(dep.label.raw_target())
-        if label.startswith("toolchains//:archive_"):
-            result["archives"].append(dep.get_attr("sha256"))
         if label == "toolchains//:runtime_msan" or (label == "toolchains//:runtime_base" and info["strategy"] == "source"):
             retained = _axes(dep)
             result["projected"] = retained

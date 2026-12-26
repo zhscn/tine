@@ -10,8 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/zhscn/tine/internal/cache"
 )
 
 //go:embed bxl/*.bxl bxl/*.bzl bxl/BUCK bxl/checks.py
@@ -71,12 +69,23 @@ func makeBundle(dir string, data []byte) (string, error) {
 	return git(nil, "--git-dir", repo, "rev-parse", "refs/heads/tools")
 }
 
+func cacheDir() (string, error) {
+	if root := os.Getenv("TINE_CACHE"); root != "" {
+		return filepath.Abs(root)
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "tine"), nil
+}
+
 func cellConfig(section string) (string, error) {
 	data, err := snapshot()
 	if err != nil {
 		return "", err
 	}
-	base, err := cache.Dir()
+	base, err := cacheDir()
 	if err != nil {
 		return "", err
 	}

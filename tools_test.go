@@ -12,7 +12,7 @@ func TestBuckToolSelection(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	t.Setenv("BUCK2", "")
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("TINE_CACHE", t.TempDir())
 	write := func(path, data string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(data), 0755); err != nil {
@@ -34,6 +34,10 @@ if [ "$4" = tine_bxl//:syntax.bxl:check ]; then
  echo '[]'
  exit 0
 fi
+if [ "$4" = tine_bxl//:explain.bxl:explain ]; then
+ echo '{"runtime":{"triple":"x86_64-unknown-linux-gnu"},"artifact":"buck-out/app"}'
+ exit 0
+fi
 if [ "$4" = tine_bxl//:ide.bxl:compdb ]; then
  echo '{"path":"commands.json"}'
  exit 0
@@ -53,6 +57,20 @@ echo '{"root//app:app (debug)":"report.json"}'
 		t.Fatal(err)
 	}
 	t.Chdir("app")
+	write("../clangup", `#!/bin/sh
+echo "$@"
+exit "$AUDIT_EXIT"
+`)
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AUDIT_EXIT", "0")
+	if got := run(0, "audit", "//app:app", "--json", "--abi-file", "sdk.json"); got != "audit --target x86_64-unknown-linux-gnu --format=json --abi-file sdk.json -- "+filepath.Join(root, "buck-out/app")+"\n" {
+		t.Fatal(got)
+	}
+	run(2, "audit", "//app:app", "--sysroot", "el7", "--abi-file", "sdk.json")
+	t.Setenv("AUDIT_EXIT", "1")
+	if got := run(1, "audit", "//app:app", "--sysroot", "el7"); !strings.Contains(got, "--sysroot el7") {
+		t.Fatal(got)
+	}
 	if got := run(1, "fmt", "--diff", "--deps", "//app:app", "-m", "release", "-m", "asan"); got != "diff here\n" {
 		t.Fatal(got)
 	}

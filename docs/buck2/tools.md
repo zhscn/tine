@@ -34,9 +34,10 @@ tine explain //app:app -m release -m msan --json
 The command queries one configured target through BXL. It reports the
 Tine toolchain's compiler, language standard, runtime strategy and active
 constraints. For a source build it compares the application's constraints
-with those on the runtime build. MSan also reports its seed. A managed
-SDK report includes only the archives reached by that configuration, with
-their selectors and manifest and artifact digests from `tine.lock`.
+with those on the runtime build. MSan also reports its seed.
+
+For a linked Linux artifact, [run an ABI audit](workspace.md#audit-a-linux-artifact)
+with an explicit baseline when checking deployment compatibility.
 
 Use the same modifiers as the build, including any [SDK alias](workspace.md#select-a-target-platform).
 The query inspects the configured graph. It does not run the compiler,

@@ -1,21 +1,6 @@
 # External dependencies
 
-## Use a registry adapter
-
-For dependencies maintained in a [Tine registry](../registry.md), use
-`tine add fmt@12.2.1 --product module` and depend on `fmt//module:fmt`.
-The [example registry](../../README.md#try-fmt-in-a-buck2-project) supplies
-the target and pins the source archive. Use `fmt//:fmt` with the default
-product for conventional header consumers. Choose one per executable.
-
-Commit `tine.toml` and `tine.lock`. A new checkout runs `tine sync --locked`
-before invoking Buck2. Tine prepares the source tree and writes cell
-mappings to `.buckconfig.d/tine` so the adapter can use ordinary `glob()`
-during analysis. For a package that already has a cell, choose one owner
-for the mapping. The starter supplies `tine` and `rules_cppm` as local cells.
-
 ## Project-owned adapters
-
 
 Use a library's own BUCK targets when it publishes them. For other
 projects, keep the build definition and patches in a package such as
@@ -34,13 +19,18 @@ projects, keep the build definition and patches in a package such as
 ## Use a rules_cppm library from another repository
 
 Publish the sources and their BUCK files together. Give the library a
-stable public target and load the rules from `@rules_cppm//:defs.bzl`. The
+stable public target. Include the Starlark files it loads, such as
+[`buck/testing.bzl`](../../starter/common/buck/testing.bzl). The
 [starter](README.md#start-a-project) already does this for `//math:math`.
 The same repository can run its own tests and serve as a dependency.
 
 ### Import a library
 
-Suppose a Git repository contains the starter's `math/BUCK`. In the consuming
+The consumer maps each shared cell and chooses the compiler. The library's
+own `.buckconfig` applies when developing it as a standalone project.
+
+For a direct Git cell, suppose a repository contains the starter's
+`math/BUCK`. In the consuming
 project, merge these entries into the root `.buckconfig`. Keep the existing
 cells and bundled Prelude. Replace the URL and commit with the library's Git
 origin and full commit ID. A local repository can use a `file:///absolute/path`
@@ -59,7 +49,7 @@ commit_hash = <full-commit-id>
 ```
 
 An ordinary dependency inherits the application's target platform.
-When you test or build `calc` directly, Buck2 also needs a platform for
+When you build `calc` directly, Buck2 also needs a platform for
 that cell. Add `target:calc//...->prelude//platforms:default` to the
 existing `[parser] target_platform_detector_spec` list or pass
 `--target-platforms prelude//platforms:default` for that invocation.
@@ -74,20 +64,23 @@ load("@rules_cppm//:defs.bzl", "cxx_module_binary")
 cxx_module_binary(name = "app", srcs = ["main.cc"], deps = ["calc//math:math"])
 ```
 
-Keep `import math;` in `main.cc`. When the starter is a dependency,
-its [math package](../../starter/common/math/BUCK) exposes the
-library and the integration test. The consumer supplies the configuration
-and toolchains. The library's root `cpp_config()` disables inline tests
-when another workspace loads it as a cell. Its regular dependencies and
-flags still apply. Run inline tests in the library's own workspace.
-If a monorepo shares the Debug configuration and the `mtest` cell,
-[call `set_inline_tests(True)`](modules.md#compile-test-only-code) in the
-library package's `PACKAGE` to run them there too.
+Keep `import math;` in `main.cc`. The consumer provides `rules_cppm` and
+`rules_cpp_toolchain` for the library's BUCK and PACKAGE files. As a
+dependency cell, the [math package](../../starter/common/math/BUCK)
+declares only `calc//math:math`. Check the target list and run the
+application in both modes.
 
 ```sh
+./buck2 targets calc//math:
+./buck2 run //app:app -m debug
 ./buck2 run //app:app -m release
-./buck2 test calc//math:math -m debug
 ```
+
+Run `./buck2 test //math:math` in the library's own checkout. Only that
+workspace needs `mtest` and `gtest` for its tests. A consumer that also
+has tests selects its own packages. A directory copied into the root cell
+follows the root's test policy. Give the checkout its own cell to keep
+the two scopes separate.
 
 Buck2 loads the library's BUCK files from the pinned revision, so package
 globs and generated sources work as they do locally. For a checkout you

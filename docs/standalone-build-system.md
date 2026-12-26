@@ -175,7 +175,7 @@ still has to satisfy product and ABI constraints.
 
 Normalize source archives, binary SDKs, compiler distributions and runtime
 sources into the same release records. A registry adapter translates the
-[existing Tine catalog](registry.md) or the
+[proposed catalog](module-build-queries.md#candidate-registry-snapshots-and-lockfile) or the
 [clangup release layout](https://github.com/zhscn/clangup/blob/main/distribution/README.md)
 into these records. It describes archive integrity, extraction, patches,
 provided products, supported platforms and the build recipe. Keep release

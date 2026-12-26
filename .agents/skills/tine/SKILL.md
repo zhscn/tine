@@ -1,73 +1,68 @@
 ---
 name: tine
-description: Create and maintain Buck2 C++ projects with Tine. Use for tine.toml, tine.lock, registry adapters, shared toolchain configuration, NativeLink cache reuse and Tine developer checks.
+description: Create standalone Buck2 C++ projects with Tine. Use for the project starter, Clang and GCC toolchain configuration, SDK selection, NativeLink caching, BXL developer checks, ABI audits and editor setup.
 ---
 
 # Tine workflow
 
-Build the CLI with `go build -o tine .`. Use `tine new demo` for Clang,
-`--gcc` for GCC, or `--rules=v0.7.0` to pin rules_cppm. Use `tine init` for
-an existing workspace. Keep its launcher, compiler, cell paths and project
-policy. Build with the project's `./buck2` from the workspace root.
+## Create or inspect a project
 
-## Dependencies
+Build Tine with `go build -o tine .` and put the binary on `PATH`.
+Use `tine new demo` for Clang or `tine new demo --gcc` for GCC. Creation
+uses the embedded starter. Keep the launcher, configuration, rule cells
+and test adapters in Git. From a checkout, use the project's `./buck2`
+directly. Install [DotSlash and the compiler prerequisites](../../../docs/buck2/workspace.md#set-up-local-tools)
+before the first build.
 
-Check `tine.toml` and `tine.lock` first. Select a trusted registry using
-`--registry`, `TINE_REGISTRY` or `[registry].url`. Use `tine sync --locked`
-on a fresh checkout, `tine add fmt@12.2.1 --product module` for a new
-dependency, `tine remove fmt` to drop a direct dependency, or `tine sync`
-after manifest edits. Use root `[overrides]` for an exact version or a
-project-relative cell. Use `tine update-rules` for clean Git-tracked
-rule cells and review the changes separately from project presets. Keep `.tine/` and
-`.buckconfig.d/tine` generated. Reference the adapter's actual target,
-such as `fmt//module:fmt`. Check [the registry format](../../../docs/registry.md)
-before editing ports. Preserve published revisions.
+Check `./buck2 root --kind project` and inspect `.buckconfig`, `PACKAGE`,
+`.buckconfig.d/compiler`, `buck/toolchains/BUCK` and the relevant `BUCK` files.
+Run `./buck2 test //math:math` and `./buck2 run //app:app -m release` in a
+fresh starter. Replace example labels with the project's own targets.
 
-## Configuration and cache
+## Keep build policy in the workspace
 
-Use `[tine] compiler` for the workspace, with `[rules_cppm] llvm_prefix`
-or `gcc_prefix` in `.buckconfig.local`. Register tools in
-`buck/toolchains/BUCK`. Use `-m debug -m asan` or `-m release` consistently
-across builds and checks. Keep ABI-affecting defaults in the toolchain.
+- Use the checked-in `buck/rules_cppm` for named modules and Prelude rules
+  for ordinary C and C++. The `buck/rules_cpp_toolchain` cell configures both.
+  Set `[rules_cppm] compiler` in `.buckconfig.d/compiler`. Keep versioned
+  `llvm_prefix` or `gcc_prefix` paths in the ignored `.buckconfig.local`.
+- Set defaults and aliases in `PACKAGE`. Set the language standard,
+  ABI flags and SDK inputs in `cpp_toolchains()`. For several Linux
+  targets, edit [the profile table](../../../docs/buck2/workspace.md#select-a-target-platform).
+  Use the same `-m` modifiers in every build and query.
+- For a split Linux SDK, pair compatible Clang and libc++ releases.
+  Give cross builds a matching sysroot. For `-m msan` supply glibc
+  and runtime sources. Run `tine explain //app:app -m msan --json` to
+  check the selected runtime and projected constraints.
+- For external code, [declare a local or pinned Git cell](../../../docs/buck2/dependencies.md#import-a-library),
+  or keep a BUCK file with `http_archive`, `git_fetch` or `extract_archive`
+  and any patch actions under `vendor/`. Map shared dependencies once
+  at the consuming root. Make module labels explicit in `deps`.
+- Use `project_module` from `buck/testing.bzl` to register [inline tests and
+  public API tests](../../../docs/buck2/modules.md#module-tests). Keep the
+  test macro with the sources. Run tests in the library checkout and build
+  the public label from a consumer to check cross-cell behavior.
 
-For [a split Linux Clang runtime](../../../docs/buck2/workspace.md#using-clangup-on-linux),
-pin exact compiler and runtime releases in `[toolchain]` in `tine.toml`.
-Use a matching target and sysroot for cross-compilation or source builds.
-Run `tine sync` and commit the lock. The default linkage is static.
-Choose shared linkage when deploying the corresponding DSOs.
-For multiple targets, name `[toolchain.targets.<name>]` tables with
-`triple`, `sysroot` and optional `linkage`, and set `toolchain.default`.
-Use `-m <name>` to select the SDK, CPU and OS together. Route the target
-platform detector through `//buck/config:default` as in the starter.
-Keep the language standard in `cpp_toolchains()`. Check
-`tine explain //app:app -m release -m msan --json` for the selected
-runtime, seed, projected constraints and active lock digests.
-Read `inputs[].abi` on the sysroot pin for the libc, UAPI, CPU and loader.
-Use `tine audit //app:app -m release --json` with the same modifiers to
-check the linked Linux ELF against that pin. This step needs `clangup audit`
-on PATH. A sysroot version identifies a snapshot independently of glibc.
-Set `runtime_environment` in `cpp_toolchains()` only for tracked inputs
-and a known host tool environment shared with the worker. Use `-m build_runtime` to build the complete runtime.
-On glibc Linux, `-m msan` selects instrumented libc++ automatically.
-Check the `cpp_std` action's `-B` search path when debugging imports.
+## Query a trusted workspace
 
-For a trusted REAPI endpoint, use `./buck2 build @cache //app:app` for
-local execution and shared results. Use `@remote` to prefer workers.
-Check `./buck2 log what-ran --format json` before running another command.
-Distinguish a cache hit from a no-op incremental build. Confirm that a
-second workspace can import the BMI after the first directory disappears.
-See [the cache test](../../../docs/workspace.md#verify-with-nativelink).
+Use the [developer tools](../../../docs/buck2/tools.md) against the actual build
+configuration. Tine supplies a temporary BXL cell and caches its Git bundle
+under `TINE_CACHE` or the user cache directory. The project launcher and
+build files remain under project control.
 
-## Developer tools
+- Preview changes with `tine fmt --diff`. Bare `tine fmt` writes files.
+  `tine lint` runs clang-tidy. `tine check` combines format and lint checks.
+  `tine check --syntax //app:app --deps` requests Clang diagnostics.
+- Run `tine modules check //app:app` for source conventions and `tine impact //app:app`
+  for the module graph. Inspect `./buck2 build '//math:math[plan]' --show-output`
+  to diagnose provider or import problems.
+- Use `tine compdb //app:app` to prepare editor inputs, `--source-only` for a
+  lightweight database or `tine prepare app/main.cc` for one translation unit.
+- Use `tine audit //app:app -m release` with a current `clangup` on `PATH`.
+  Supply `--sysroot` or `--abi-file` for a deployment baseline.
+- Builds are local by default. Use `@buck/cache` or `@buck/remote` with a
+  trusted endpoint and compatible worker environment. Inspect
+  `./buck2 log what-ran` after the build to verify actual cache hits.
 
-Use `tine modules check //app:app` and `tine impact //app:app` to inspect
-module dependencies. Use `tine compdb //app:app` for clangd, add
-`--source-only` for clice, or prepare one source with `tine prepare app/main.cc`.
-In trusted workspaces use `tine check` for formatting and lint or
-`tine check --syntax //app:app --deps` for Clang diagnostics. Bare
-`tine fmt` edits files. Use `tine fmt --diff` to preview changes. Explicit
-labels are read-only by default. Check [developer tools](../../../docs/buck2/tools.md)
-for selection, fixes and incremental behavior.
-
-Run `go test ./...` after code changes. Follow [the integration guide](../../../docs/buck2/development.md)
-for compiler, starter, BXL and NativeLink changes.
+After changing the starter, rebuild the CLI and follow the
+[integration guide](../../../docs/buck2/development.md). Check a fresh Git
+checkout with the project launcher as well as the BXL commands.

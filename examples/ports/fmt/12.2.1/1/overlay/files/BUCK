@@ -1,7 +1,0 @@
-cxx_library(
-    name = "fmt",
-    srcs = ["src/format.cc", "src/os.cc"],
-    raw_headers = glob(["include/fmt/*.h"]),
-    public_include_directories = ["include"],
-    visibility = ["PUBLIC"],
-)

@@ -3,8 +3,6 @@ module github.com/zhscn/tine
 go 1.26.0
 
 require (
-	github.com/klauspost/compress v1.19.0
-	github.com/pelletier/go-toml/v2 v2.3.1
 	github.com/spf13/cobra v1.10.2
 	go.yaml.in/yaml/v3 v3.0.4
 )

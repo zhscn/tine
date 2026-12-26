@@ -67,10 +67,10 @@ class Linking:
         self.write("math/data.txt", "42")
         self.replace(
             "math/BUCK",
-            "mtest_module(",
+            "project_module(",
             """
 cxx_flags(name="common", compiler_flags=["-DSHARED=1"])
-mtest_module(
+project_module(
     flags=[":common"],
     lang_compiler_flags={"cxx": ["-DLANG=1"]},
     lang_preprocessor_flags={"cxx": ["-DPP=1"]},
@@ -90,8 +90,8 @@ mtest_module(
         )
         self.replace(
             "math/BUCK",
-            'env = {"GTEST_FAIL_IF_NO_TEST_LINKED": "1"},',
-            'env = {"CHECK": "yes"},',
+            'integration_srcs = ["test.cc"],',
+            'integration_srcs = ["test.cc"], integration_env = {"CHECK": "yes"},',
         )
         self.replace("math/test.cc", "import math;", "#include <cstdlib>\nimport math;")
         self.replace(
@@ -437,7 +437,7 @@ mtest_module(
             load("@rules_cppm//:defs.bzl", "cxx_module", "cxx_module_binary")
             cxx_module(
                 name="subject", srcs=["subject.cppm"], preferred_linkage="shared",
-                target_compatible_with=["root//buck/config:compilation_mode[dbg]"],
+                target_compatible_with=["root//buck/config:compilation_mode[debug]"],
                 local_linker_flags=["-Wl,--defsym=library_only=1"],
                 exported_linker_flags=["-Wl,--defsym=exported_flag=1"],
                 exported_post_linker_flags=["-Wl,--defsym=exported_post=1"],

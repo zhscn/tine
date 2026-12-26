@@ -1,0 +1,16 @@
+load("@rules_cppm//:defs.bzl", "cxx_module")
+
+prebuilt_cxx_library(
+    name = "sources",
+    header_only = True,
+    header_dirs = ["//:source[src]"],
+)
+
+cxx_module(
+    name = "fmt",
+    archive_allow_cache_upload = True,
+    srcs = ["//:source[module]"],
+    preprocessor_flags = ["-DFMT_IMPORT_STD"],
+    deps = ["//:headers", ":sources"],
+    visibility = ["PUBLIC"],
+)

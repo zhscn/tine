@@ -1,4 +1,0 @@
-[dependencies]
-tine = "local"
-rules_cppm = "local"
-fmt = { version = "12.2.1", products = ["module"] }

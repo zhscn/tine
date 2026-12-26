@@ -11,6 +11,7 @@ names = {
 }
 required = {
     "test_starter",
+    "test_default_debug",
     "test_sdk_projection",
     "test_explain_local_runtime",
     "test_module_flags",
@@ -36,10 +37,12 @@ required = {
     "test_module_exported_library",
     "test_pic_unrelated_shared_dep",
     "test_source_cell_diamond",
+    "test_standalone_consumer",
     "test_rust_ffi",
     "test_link_only_module",
     "test_clang_import_diagnostic",
     "test_module_test_configuration",
+    "test_project_module_test_selection",
     "test_optional_public_header",
     "test_toolchain_prefix",
     "test_toolchain_distribution",

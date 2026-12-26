@@ -1,6 +1,6 @@
 # Build configurations
 
-The [starter](README.md#start-a-project) uses the [Tine cell](../../rules/)
+The [starter](README.md#start-a-project) uses the `rules_cpp_toolchain` cell
 for shared build policy. The root project registers the constraints in
 `buck/config/BUCK` and the toolchains in `buck/toolchains/BUCK`.
 Buck2 selects the project constraints for each requested target. The
@@ -21,15 +21,17 @@ compilation while the runtime recipe uses its own language settings.
 
 ## Compilation modes and presets
 
-Use `-m dbg`, `-m opt` or `-m fastbuild` to select a compilation mode.
-The mode controls optimization, debug information and `NDEBUG`.
-The `debug` and `release` presets also set LTO and, with Clang, libc++ hardening.
-The starter enables [inline tests](modules.md#compile-test-only-code)
-in `dbg` only. The integration test runs in every mode.
+The starter sets `cpp_config(defaults = ["debug"])` in its root `PACKAGE`.
+An unmodified build and `-m debug` share a configured target, including
+the same module artifacts. Use `-m release` for an optimized build. Both
+presets select a compilation mode, LTO and, on Clang, libc++ hardening.
+Use `-m opt` or `-m fastbuild` to change only the compilation mode.
+[Inline tests](modules.md#compile-test-only-code) run in Debug. Integration
+tests run in every mode.
 
 | Mode | C and C++ flags |
 | --- | --- |
-| `dbg` (default) | `-g` |
+| `debug` (default) | `-g` |
 | `opt` | `-g0 -O2 -DNDEBUG` |
 | `fastbuild` | Compiler defaults |
 
@@ -42,7 +44,7 @@ object variants for ordinary libraries. For explicit PIE on a
 
 | Preset | Mode | libc++ checks | LTO |
 | --- | --- | --- | --- |
-| `debug` (default) | `dbg` | Debug | Off |
+| `debug` (default) | `debug` | Debug | Off |
 | `release` | `opt` | Fast | ThinLTO (Clang), `-flto` (GCC) |
 
 The [GCC template](extensions.md#gcc-backend) uses `full_lto` for release.
@@ -72,15 +74,15 @@ Each gets its own dependency graph, including the standard library modules.
 ## Project defaults and aliases
 
 The root [PACKAGE](../../starter/common/PACKAGE) calls `cpp_config()` to register the
-[shared aliases](../../rules/config/defs.bzl) with Buck2.
-Tine reads `[tine] compiler` from `.buckconfig.d/compiler` and supplies the
-constraints, defaults and presets for [Clang](../../rules/config/clang.bzl)
-or [GCC](../../rules/config/gcc.bzl). To override these defaults
+shared aliases (`rules_cpp_toolchain//config:defs.bzl`) with Buck2.
+The toolchain cell reads `[rules_cppm] compiler` from `.buckconfig.d/compiler` and supplies the
+constraints, defaults and presets for Clang (`rules_cpp_toolchain//config:clang.bzl`)
+or GCC (`rules_cpp_toolchain//config:gcc.bzl`). To override these defaults
 for the workspace, set `defaults` to an ordered list of presets, project
 aliases or fully qualified constraint values.
 
 ```python
-load("//buck/config:defs.bzl", "cpp_config")
+load("@rules_cpp_toolchain//config:defs.bzl", "cpp_config")
 
 cpp_config(
     defaults = ["debug"],
@@ -92,8 +94,8 @@ cpp_config(
 ```
 
 Both compiler templates accept this example. The `llvm_runtime` preset
-is specific to Clang on Linux. To disable inline tests for the entire
-workspace, pass `inline_tests = False` to the same `cpp_config()` call.
+is specific to Clang on Linux. Use [the project’s package policy](modules.md#compile-test-only-code) to
+control inline tests independently.
 
 For example, `./buck2 build //app:app -m production` selects the release
 settings and disables RTTI. Each modifier replaces only the constraints
@@ -107,7 +109,7 @@ Use a configuration transition when an edge requires a fixed configuration.
 
 ```python
 load("@prelude//cfg/modifier:set_cfg_modifiers.bzl", "set_cfg_modifiers")
-load("@tine//config:defs.bzl", "cpp_aliases")
+load("@rules_cpp_toolchain//config:defs.bzl", "cpp_aliases")
 
 set_cfg_modifiers(cpp_aliases().release)
 ```
@@ -168,7 +170,7 @@ bundles and Split DWARF modifiers.
 
 ### Clang on Linux
 
-The [starter toolchain](../../rules/toolchains/clang.bzl)
+The starter toolchain (`rules_cpp_toolchain//toolchains:clang.bzl`)
 selects the C++ runtime for the scanner, standard library modules,
 application and tests. Use the same selection for external dependencies. You can build
 against either standard library with the same compiler installation.
@@ -179,7 +181,7 @@ linker and unwinder selections. The system alternatives below apply to
 a host toolchain. Use `-m build_runtime` to build from source or `-m msan`
 to select the instrumented variant automatically.
 
-The [Clang aliases](../../rules/config/clang.bzl) set several
+The Clang aliases (`rules_cpp_toolchain//config:clang.bzl`) set several
 [constraints](../../starter/common/buck/config/BUCK) together. Repeat `-m` to override individual choices. The last value for each
 constraint wins.
 
@@ -219,7 +221,7 @@ target and can make its headers disagree with the shared BMI.
 ## Toolchain arguments and features
 
 The starter registers Prelude's `system_cxx_toolchain` and a matching
-`module_toolchain` in [one place](../../rules/toolchains/clang.bzl).
+`module_toolchain` in one place (`rules_cpp_toolchain//toolchains:clang.bzl`).
 Prelude's `CxxToolchainInfo` supplies the compilers, archiver and
 ordered arguments. The module scanner and compiler also receive the
 target's local flags and inherited preprocessor requirements. Standard

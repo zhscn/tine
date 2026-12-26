@@ -1,3 +1,3 @@
-load("//buck/config:defs.bzl", "cpp_config")
+load("@rules_cpp_toolchain//config:defs.bzl", "cpp_config")
 
-cpp_config()
+cpp_config(defaults = ["debug"])

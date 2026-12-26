@@ -8,9 +8,29 @@ from workspace import ASAN, RELEASE
 
 
 class Configuration:
+    def check_default_debug(self):
+        app = "//app:app"
+        default = self.output(app)
+        self.assertEqual(default, self.output(app, "-m", "debug"))
+        self.assert_units([], [])
+        self.buck2("test", "//math:unit", "-m", "debug")
+        self.assert_units([], [])
+        self.assertNotEqual(default, self.output(app, *RELEASE))
+        self.assertEqual(default, self.output(app))
+        self.assert_units([], [])
+        self.buck2("build", app, "-m", "dbg", error="dbg")
+
+    def test_default_debug(self):
+        self.check_default_debug()
+
+    @unittest.skipUnless(os.environ.get("RULES_CPPM_GCC"), "requires GNU modules")
+    def test_gcc_default_debug(self):
+        self.use_starter("--gcc")
+        self.check_default_debug()
+
     def test_execution_platforms(self):
         self.replace(".buckconfig", "root = .", "workspace = .")
-        remote = (self.work / "remote").read_text().splitlines()[0]
+        remote = (self.work / "buck/remote").read_text().splitlines()[0]
 
         def platform(*flags):
             targets = json.loads(
@@ -52,7 +72,7 @@ class Configuration:
         self.write(
             "buck/toolchains/BUCK",
             """
-            load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+            load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
             load("@prelude//toolchains:python.bzl", "python_bootstrap_toolchain")
             load(":bootstrap.bzl", "interpreter")
 
@@ -315,7 +335,7 @@ genrule(
     def test_project_config(self):
         self.replace(
             "PACKAGE",
-            "cpp_config()",
+            'cpp_config(defaults = ["debug"])',
             'cpp_config(defaults=["production", "llvm_runtime"], aliases={"production": ["release", "no_rtti"]})',
         )
         self.write(
@@ -343,7 +363,7 @@ genrule(
             "demo/PACKAGE",
             """
             load("@prelude//cfg/modifier:set_cfg_modifiers.bzl", "set_cfg_modifiers")
-            load("@tine//config:defs.bzl", "cpp_aliases")
+            load("@rules_cpp_toolchain//config:defs.bzl", "cpp_aliases")
             set_cfg_modifiers(cpp_aliases().debug)
             """,
         )
@@ -357,7 +377,7 @@ genrule(
     def test_preset_overrides(self):
         self.replace(
             "PACKAGE",
-            "cpp_config()",
+            'cpp_config(defaults = ["debug"])',
             """cpp_config(defaults=["ship"], aliases={
                 "ship": ["release", "no_rtti"],
                 "release": ["release", "no_lto"],
@@ -428,7 +448,7 @@ genrule(
             "math/PACKAGE",
             """
             load("@prelude//cfg/modifier:set_cfg_modifiers.bzl", "set_cfg_modifiers")
-            load("@tine//config:defs.bzl", "cpp_aliases")
+            load("@rules_cpp_toolchain//config:defs.bzl", "cpp_aliases")
             set_cfg_modifiers(cpp_aliases().release)
         """,
         )
@@ -575,7 +595,7 @@ genrule(
         self.write(
             "buck/toolchains/BUCK",
             """
-            load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+            load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
 
             cpp_toolchains(cxx_flags = select({
                 "root//buck/config:rtti[off]": ["-D_GLIBCXX_USE_CXX11_ABI=0"],
@@ -673,11 +693,8 @@ genrule(
             "target_platform_detector_spec = target:calc//...->prelude//platforms:default ",
         )
         self.replace("app/BUCK", "//math:math", "calc//math:math")
-        for cell in ("gtest", "mtest"):
-            self.replace(".buckconfig", f"{cell} = vendor/{cell}", "")
-            self.replace(
-                ".buckconfig", f"target:{cell}//...->prelude//platforms:default ", ""
-            )
+        for name in ("mtest", "gtest"):
+            self.replace(".buckconfig", f"{name} = vendor/{name}\n", "")
         (self.work / "PACKAGE").unlink()
         shutil.rmtree(self.work / "buck/config")
         self.write(
@@ -709,7 +726,10 @@ genrule(
             module_toolchain(name="modules", prefix=prefix, visibility=["PUBLIC"])
             """,
         )
-        app, test = "//app:app", "calc//math:integration"
+        self.assertEqual(
+            self.buck2("targets", "calc//math:").strip(), "calc//math:math"
+        )
+        app = "//app:app"
         ship = ("--target-platforms", "toolchains//:ship")
         for flags in ((), ship):
             self.buck2("run", app, *flags)
@@ -720,7 +740,6 @@ genrule(
                 self.assertEqual("-DSHIP" in args, bool(flags))
                 self.assertNotIn("-DENABLE_TEST=1", args)
                 self.assertFalse(any("_LIBCPP_HARDENING_MODE" in arg for arg in args))
-            self.buck2("test", test, *flags)
 
     def test_prelude_toolchain(self):
         # Supply flags only to Prelude. Consumers must read its configured provider.

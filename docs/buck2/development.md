@@ -3,12 +3,18 @@
 Edit the [shared workspace](../../starter/common/) and the selected
 [Clang](../../starter/clang/) or [GCC](../../starter/gcc/) preset
 directly. Rebuild with `go build -o tine .` to include changes in `tine new`.
-The Python tests load the same files from the checkout.
-The integration suite combines these files with the `rules/` directory
-of a separate rules_cppm checkout. Use an absolute path to that checkout
-in `TINE_RULES_CPPM`. CI resolves the latest stable `vMAJOR.MINOR.PATCH`
-tag once per run and checks out that commit for both compiler jobs. The [architecture guide](https://github.com/zhscn/rules_cppm/blob/main/docs/architecture.md) describes
-the boundary between project policy and the module graph.
+The integration tests create isolated projects with the CLI on `PATH`.
+Each generated project contains snapshots of the rule cells, mtest and
+the GoogleTest adapter. The [architecture guide](https://github.com/zhscn/rules_cppm/blob/main/docs/architecture.md)
+describes the boundary between project policy and the module graph.
+
+To refresh the module rules, export the `rules/` tree from a reviewed
+rules_cppm revision. The starter uses v0.7.0. Compare a clean export
+against `starter/common/buck/rules_cppm/` and replace the complete tree,
+including deletions. Update `starter/common/buck/rules_cpp_toolchain/`
+from the corresponding `rules_cpp_toolchain/rules/` tree. Review local
+configuration defaults before rebuilding Tine. For a candidate change,
+perform the same steps in a disposable copy of this repository.
 
 ## Decide where a change belongs
 
@@ -16,13 +22,14 @@ Would the project still need this feature if it used only headers and
 ordinary C++ sources? If so, look first at Prelude and the consuming
 project. Prelude archives the module objects and runs tests.
 The project selects [test-only compile flags](modules.md#compile-test-only-code)
-and builds a separate executable for tests that import modules.
+and builds a separate executable for tests that import modules. Keep
+that policy in the project's `project_module` macro. The
+[vendor directory](../../starter/common/vendor/) contains the test adapters and mtest sources.
 
 Maintain common constraints, aliases, toolchain registrations and execution
-platform rules in Tine's [rules cell](../../rules/). The CLI copies the cell from its
-embedded files when creating a workspace. The workspace owns the compiler choice,
+platform rules in the `rules_cpp_toolchain` repository. The workspace owns the compiler choice,
 toolchain arguments, root presets and inline test policy. A generated
-workspace can update Tine and rules_cppm independently. Keep compiler
+workspace can update the two rule cells independently. Keep compiler
 distribution in clangup and developer commands in Tine. For example,
 `tine prepare` queries the configured graph for editor inputs. The rule
 cell supplies the compilation commands and the artifacts needed to load
@@ -39,11 +46,11 @@ suite below.
 | --- | --- |
 | Project creation and public API | [Starter](../../new.go), [target definitions](https://github.com/zhscn/rules_cppm/blob/main/rules/defs.bzl) |
 | Compile requirements and published outputs | [outputs](https://github.com/zhscn/rules_cppm/blob/main/rules/outputs.bzl), [providers](https://github.com/zhscn/rules_cppm/blob/main/rules/providers.bzl), [Prelude interop](https://github.com/zhscn/rules_cppm/blob/main/rules/native.bzl) |
-| Configuration and compiler arguments | [Aliases](../../rules/config/defs.bzl), [toolchain](../../rules/toolchains/clang.bzl), [module tools](https://github.com/zhscn/rules_cppm/blob/main/rules/toolchain.bzl) |
+| Configuration and compiler arguments | Aliases (`rules_cpp_toolchain//config:defs.bzl`), toolchain (`rules_cpp_toolchain//toolchains:clang.bzl`), [module tools](https://github.com/zhscn/rules_cppm/blob/main/rules/toolchain.bzl) |
 | Modules and links | [Scanning and compilation](https://github.com/zhscn/rules_cppm/blob/main/rules/compile.bzl), [graph](https://github.com/zhscn/rules_cppm/blob/main/rules/graph.bzl), [planning](https://github.com/zhscn/rules_cppm/blob/main/rules/modules.bzl), [standard modules](https://github.com/zhscn/rules_cppm/blob/main/rules/stdlib.bzl) |
-| Module tests | [Test helper](../../starter/common/buck/testing/defs.bzl), [mtest sources](../../starter/common/vendor/mtest/), [test targets](../../starter/common/math/BUCK), [partition cases](../../starter/common/math/square.cc) and [public API test](../../starter/common/math/test.cc) |
+| Module tests | [Project macro](../../starter/common/buck/testing.bzl), [test targets](../../starter/common/math/BUCK), [partition cases](../../starter/common/math/square.cc) and [public API test](../../starter/common/math/test.cc) |
 | Dependencies | [Prelude source examples and prebuilt SDKs](dependencies.md) |
-| GCC backend | [Toolchain](../../rules/toolchains/gcc.bzl), [Mapper](https://github.com/zhscn/rules_cppm/blob/main/rules/artifacts.bzl), [Standard library](https://github.com/zhscn/rules_cppm/blob/main/rules/stdlib.py) |
+| GCC backend | Toolchain (`rules_cpp_toolchain//toolchains:gcc.bzl`), [Mapper](https://github.com/zhscn/rules_cppm/blob/main/rules/artifacts.bzl), [Standard library](https://github.com/zhscn/rules_cppm/blob/main/rules/stdlib.py) |
 
 ## Run the test suite
 
@@ -54,14 +61,11 @@ development packages, Git, tar and GNU patch. Put DotSlash
 and `rustc` on `PATH`. Replace `/opt/llvm` below with the installation
 that supplies Clang, clang-scan-deps, llvm-dwp,
 llvm-dwarfdump, llvm-profdata and llvm-cov. Use the matching gcov for GCC tests.
-Both backends use [one mtest source tree](../../starter/common/vendor/mtest/).
-The Clang
-and GCC module test configurations exercise discovery, selection by source
+The Clang and GCC module test configurations exercise discovery, selection by source
 ID and process isolation through `buck2 run`. Integration tests fetch the
 pinned GoogleTest archive from GitHub.
 
 ```sh
-export TINE_RULES_CPPM=/path/to/rules_cppm
 export BUCK2="$PWD/starter/common/buck2"
 export LLVM_PREFIX=/opt/llvm
 go build -o ./out/bin/tine .
@@ -71,17 +75,27 @@ cd tests/integration
 python3 ci.py
 ```
 
-Run `python3 sdk.py` from `tests/integration/` on x86-64 Linux with
-`tine`, `nativelink`, `qemu-aarch64`, CMake, Ninja and zstd on `PATH` to test
-one lock across all four Linux targets, CPU selection, switching back to
-a previous configuration, static and shared links, runtime projection,
-cross-workspace cache reuse, worker execution and MSan against a release.
-Set `TINE_SDK_URL` for a staging mirror. The [SDK suite](../../tests/integration/sdk.py)
-owns the runtime source build. The ordinary compiler matrix can run
-independently of published split SDKs. Its `test_sdk_projection` uses
-`aquery` with unreachable archive URLs to compare runtime action identities
-and downloads across application presets. The release suite checks actual
-execution and cache reuse.
+The compiler matrix tests SDK selection through `aquery` with unreachable
+archive URLs. It checks the runtime action identity across application
+presets. To test real [runtime selection](../workspace.md#verify-linux-runtime-selection)
+with a native glibc SDK, run `Project.test_source_runtime` separately.
+
+For the [optional SDK suite](../../tests/integration/sdk.py) on x86-64
+Linux, set `TINE_SDK_ARCHIVES` to an absolute directory of clangup component
+archives. Use matching releases and the following file names.
+
+- Name the host compiler and runtime sources `clang.tar.zst` and `source.tar.zst`.
+- For each of `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+  `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, provide
+  `libcxx-<triple>.tar.zst`, `<sysroot>-<triple>.tar.zst` and the matching
+  `sdk.abi` object in `<sysroot>-<triple>.json`. Use `el7` for GNU x86-64,
+  `el8` for GNU AArch64 and `musl` for both musl triples.
+
+Run `python3 sdk.py` from `tests/integration/` with `tine`, `clangup`,
+`nativelink`, `qemu-aarch64`, CMake, Ninja and zstd on `PATH`. The suite
+checks CPU selection, target switching, static and shared links, ABI
+baselines, MSan runtime reuse and worker execution. Set `TINE_RUNTIME_JOBS`
+to limit the nested build. Run the worker on a trusted machine.
 
 [The local CI suite](../../tests/integration/ci.py) fails on skips. It creates disposable
 consumers of the rule cell and uses `BUCK2` and `LLVM_PREFIX` from
@@ -116,10 +130,12 @@ It also checks editor inputs, local developer tools and the test runner
 on both executors. Use an isolated machine or a trusted environment
 because the temporary service accepts commands from local clients.
 
-The source cell tests use temporary local Git repositories.
-`test_independent_toolchain` imports a library into a workspace with its
-own platforms and Clang flags. It checks the consumer's configuration
-on both sides of the import and the test runner's availability.
+`test_standalone_consumer` and its GCC counterpart import a Git cell
+containing the library's tracked files and Release preset. Each consumer uses the opposite compiler and builds in Debug and
+Release with just the two rule cells and the library. The tests check
+the target list, module flags and source files. The Git cell tests use
+temporary local repositories. `test_independent_toolchain` also checks
+the consumer's platforms and Clang flags on both sides of the import.
 The diamond test pins a different revision of the shared dependency in the consuming
 workspace, verifies both importers use one BMI and checks the final link.
 It also exercises a cell alias and a conflicting second provider.
@@ -129,12 +145,12 @@ and libstdc++ module sources.
 
 ## Compiler compatibility probes
 
-From the rules_cppm checkout, run `python3 compat/probe.py --clang /usr/bin/clang++` for the CI smoke
+From the rules_cppm checkout, run `python3 tests/compat/probe.py --clang /usr/bin/clang++` for the CI smoke
 test. For the full comparison use a Clang installation with libc++ modules,
 GCC 16 with libstdc++ module sources, CMake 4.5 and Ninja on Linux x86-64.
 
 ```sh
-python3 compat/probe.py --extended \
+python3 tests/compat/probe.py --extended \
   --clang "$LLVM_PREFIX/bin/clang++" --gcc /usr/bin/g++ > matrix.jsonl
 ```
 

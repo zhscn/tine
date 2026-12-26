@@ -76,8 +76,6 @@ class Remote(Workspace):
                 self.buck,
                 "--tine",
                 tine,
-                "--rules-cppm",
-                os.environ["TINE_RULES_CPPM"],
             ],
             check=True,
         )
@@ -98,7 +96,7 @@ class Remote(Workspace):
 
     def test_remote(self):
         self.start_worker()
-        build = ("build", "@remote", "//app:app", "-m", "release")
+        build = ("build", "@buck/remote", "//app:app", "-m", "release")
         for expected in ("Re", "Cache"):
             if expected == "Cache":
                 self.use_starter()
@@ -115,25 +113,28 @@ class Remote(Workspace):
             ):
                 self.assertEqual(actions.get(category), {expected}, actions)
 
-        actions = self.executors("build", "@remote", "//app:app[compilation-database]")
+        actions = self.executors(
+            "build", "@buck/remote", "//app:app[compilation-database]"
+        )
         self.assertEqual(actions.get("cpp_module_flags"), {"Local"}, actions)
         self.assertEqual(actions.get("cpp_compile"), {"Re"}, actions)
 
         self.assertEqual(
-            self.executors("test", "@remote", "//math:integration")["test.run"],
+            self.executors("test", "@buck/remote", "//math:integration")["test.run"],
             {"Local"},
         )
         self.replace(
             "math/BUCK",
-            'name = "integration",',
-            """name = "integration",
-    remote_execution = {
+            'integration_srcs = ["test.cc"],',
+            """integration_srcs = ["test.cc"],
+    integration_remote_execution = {
         "capabilities": json.decode(read_root_config("remote", "properties", "{}")),
         "use_case": "buck2-default",
     } if read_root_config("build", "execution_platforms") == "//buck/platforms:remote" else None,""",
         )
         self.assertEqual(
-            self.executors("test", "@remote", "//math:integration")["test.run"], {"Re"}
+            self.executors("test", "@buck/remote", "//math:integration")["test.run"],
+            {"Re"},
         )
 
         actions = self.executors("build", "//app:app")

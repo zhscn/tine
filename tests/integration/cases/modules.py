@@ -277,6 +277,36 @@ class Modules:
         self.use_starter()
         self.check_module_test_configuration()
 
+    def test_project_module_test_selection(self):
+        self.use_starter()
+        self.replace(
+            "math/BUCK",
+            'integration_srcs = ["test.cc"],',
+            """
+            unit = None,
+            integration = "public_api",
+            integration_srcs = ["test.cc"],
+            integration_deps = ["//support:api"],
+            """,
+        )
+        self.write(
+            "support/BUCK",
+            """
+            cxx_library(
+                name = "api",
+                exported_preprocessor_flags = ["-DTEST_VALUE=9"],
+                visibility = ["PUBLIC"],
+            )
+            """,
+        )
+        self.replace("math/test.cc", ", 9);", ", TEST_VALUE);")
+        self.replace(".buckconfig", "mtest = vendor/mtest\n", "")
+        self.assertNotIn("//math:unit", self.buck2("targets", "//math:"))
+        self.assertNotIn("//support:api", self.buck2("cquery", "deps(//app:app)"))
+        self.buck2("test", "//math:math")
+        self.buck2("test", "//math:public_api")
+        self.assert_units([], [])
+
     def test_release_gtest(self):
         self.use_starter()
         self.buck2("build", "//app:app", *RELEASE)
@@ -320,9 +350,9 @@ class Modules:
         self.write(
             "lib/BUCK",
             """
-            load("//buck/testing:defs.bzl", "mtest_module")
-            mtest_module(name="lib", module="demo.lib", srcs=["lib.cppm","impl.cc"],
-                              unit="cases", visibility=["PUBLIC"])
+            load("//buck:testing.bzl", "project_module")
+            project_module(name="lib", module="demo.lib", srcs=["lib.cppm","impl.cc"],
+                           unit="cases", visibility=["PUBLIC"])
             """,
         )
         self.write("lib/lib.cppm", "export module demo.lib;\nexport int factor();")
@@ -450,7 +480,17 @@ class Modules:
         )
         self.buck2("test", "//math:unit")
         self.replace("math/test.cc", ", 8);", ", 9);")
-        self.replace("PACKAGE", "cpp_config()", "cpp_config(inline_tests=False)")
+        self.write(
+            "math/PACKAGE",
+            'load("//buck:testing.bzl", "set_inline_tests")\nset_inline_tests(False)',
+        )
+        self.assertNotIn("//math:unit", self.buck2("targets", "//math:"))
+        self.assertIn("//lib:cases", self.buck2("targets", "//lib:"))
+        self.replace(
+            "PACKAGE",
+            "cpp_config(defaults",
+            'load("//buck:testing.bzl", "set_inline_tests")\nset_inline_tests(False)\ncpp_config(defaults',
+        )
         self.assertNotIn("mtest//:", self.buck2("cquery", "deps(//app:app)"))
         self.buck2("test", "//math:math")
 
@@ -459,7 +499,7 @@ class Modules:
         self.write(
             "PACKAGE",
             """
-            load("//buck/config:defs.bzl", "cpp_config")
+            load("@rules_cpp_toolchain//config:defs.bzl", "cpp_config")
             cpp_config(defaults=["debug"], aliases={"ci": ["debug", "asan"]})
             """,
         )

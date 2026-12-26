@@ -1,9 +1,9 @@
 [cells]
 root = .
-gtest = vendor/gtest
-mtest = vendor/mtest
 rules_cppm = buck/rules_cppm
-tine = buck/tine
+rules_cpp_toolchain = buck/rules_cpp_toolchain
+mtest = vendor/mtest
+gtest = vendor/gtest
 prelude = prelude
 toolchains = buck/toolchains
 none = none
@@ -26,9 +26,6 @@ ignore = .git, .cache/clangd, .clice, .coverage
 
 [parser]
 target_platform_detector_spec = target://...->//buck/config:default \
-  target:gtest//...->//buck/config:default \
-  target:mtest//...->//buck/config:default \
   target:prelude//...->//buck/config:default \
   target:rules_cppm//...->//buck/config:default \
-  target:toolchains//...->//buck/config:default \
-  $(config tine.sdk_platforms)
+  target:toolchains//...->//buck/config:default

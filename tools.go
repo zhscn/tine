@@ -331,7 +331,7 @@ func writeModuleReport(report *cxxmodules.Report, asJSON bool, stdout, stderr io
 
 func newExplainCommand() *cobra.Command {
 	var opts buckSelection
-	cmd := &cobra.Command{Use: "explain <label>", Short: "Show the configured C++ runtime, constraints and SDK inputs", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "explain <label>", Short: "Show the configured C++ runtime and constraints", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		workspace, err := opts.workspace(cmd, args)
 		if err != nil {
 			return err
@@ -345,7 +345,7 @@ func newExplainCommand() *cobra.Command {
 
 func newAuditCommand() *cobra.Command {
 	var opts buckSelection
-	var previous, root string
+	var previous, root, sysroot, abiFile string
 	var dirs []string
 	var deny bool
 	cmd := &cobra.Command{Use: "audit <label>", Short: "Build one Linux ELF and check its ABI with clangup", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -356,6 +356,12 @@ func newAuditCommand() *cobra.Command {
 		var flags []string
 		if opts.JSON {
 			flags = append(flags, "--format=json")
+		}
+		if sysroot != "" {
+			flags = append(flags, "--sysroot", sysroot)
+		}
+		if abiFile != "" {
+			flags = append(flags, "--abi-file", abiFile)
 		}
 		if previous != "" {
 			flags = append(flags, "--diff", previous)
@@ -381,6 +387,9 @@ func newAuditCommand() *cobra.Command {
 	addBuckModifiers(cmd, &opts)
 	f := cmd.Flags()
 	f.BoolVar(&opts.JSON, "json", false, "Emit the clangup.audit/v1 report")
+	f.StringVar(&sysroot, "sysroot", "", "Check the ABI from a clangup sysroot selector")
+	f.StringVar(&abiFile, "abi-file", "", "Check SDK ABI JSON from a file or - against the configured target")
+	cmd.MarkFlagsMutuallyExclusive("sysroot", "abi-file")
 	f.StringVar(&previous, "diff", "", "Check for regressions against a previous ELF")
 	f.StringVar(&root, "rootfs", "", "Resolve dependencies inside a staged deployment tree")
 	f.StringArrayVar(&dirs, "library-dir", nil, "Target-absolute library directory in --rootfs (repeatable)")

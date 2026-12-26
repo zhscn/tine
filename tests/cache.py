@@ -1,13 +1,11 @@
 """Prove cross-workspace REAPI hits for both standard modules and a fmt module."""
 
 import argparse
-import hashlib
 import json
 import os
 import secrets
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 
@@ -21,44 +19,25 @@ SHARED = {
 }
 
 
-def local_port(base, name, rules):
-    # Use ordinary registry entries for both build-time dependencies.
-    # Keep checkout paths, permissions and timestamps out of the tarball.
-    archive = base / "registry" / (name + ".tar")
-    with tarfile.open(archive, "w") as tar:
-        for file in sorted(rules.rglob("*")):
-            if not file.is_file() or "__pycache__" in file.parts:
-                continue
-            entry = tarfile.TarInfo(file.relative_to(rules).as_posix())
-            entry.size = file.stat().st_size
-            with file.open("rb") as stream:
-                tar.addfile(entry, stream)
-    release = {
-        "name": name,
-        "version": "local",
-        "revision": 1,
-        "source": {
-            "url": archive.name,
-            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-        },
-    }
-    port = base / "ports" / name
-    port.mkdir()
-    (port / "release.json").write_text(json.dumps(release))
-
-
 def checkout(base, name, args, nonce):
     project = base / name
-    shutil.copytree(ROOT / "examples/workspace", project)
+    subprocess.run(
+        [args.tine, "new", project, *(["--gcc"] if args.compiler == "gcc" else [])],
+        check=True,
+    )
+    shutil.copytree(ROOT / "examples/fmt", project / "vendor/fmt")
+    config = project / ".buckconfig"
+    config.write_text(
+        config.read_text().replace("[cells]", "[cells]\nfmt = vendor/fmt")
+    )
     (project / ".buckconfig.local").write_text(
-        f"[tine]\ncompiler = {args.compiler}\n"
         f"[rules_cppm]\nllvm_prefix = {args.llvm_prefix}\ngcc_prefix = {args.gcc_prefix}\n"
         f"[buck2_re_client]\naddress = {args.address}\ntls = false\n"
     )
     # A fresh flag forces cold compiler actions. Identical object bytes can
     # still reuse earlier archive and link actions.
     (project / "buck/toolchains/BUCK").write_text(
-        'load("@tine//toolchains:defs.bzl", "cpp_toolchains")\n\n'
+        'load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")\n\n'
         f'cpp_toolchains(cxx_flags = ["-DTINE_PROBE_{nonce}"])\n'
     )
     app = project / name
@@ -74,9 +53,6 @@ def checkout(base, name, args, nonce):
         '  fmt::print("{}\\n", text);\n'
         "}\n"
     )
-    subprocess.run(
-        [args.tine, "sync", "--registry", base / "registry"], cwd=project, check=True
-    )
     return project
 
 
@@ -88,7 +64,7 @@ def build(work, args, modifiers):
 
     flags = [opt for name in modifiers for opt in ("-m", name)]
     target = f"//{work.name}:client"
-    output = buck("build", "@" + args.mode, target, "--show-output", *flags)
+    output = buck("build", "@buck/" + args.mode, target, "--show-output", *flags)
     events = buck("log", "what-ran", "--format", "json")
     binary = work / output.strip().split(maxsplit=1)[1]
     value = subprocess.check_output([binary], text=True, timeout=30).strip()
@@ -167,29 +143,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("cache", "remote"), default="cache")
     parser.add_argument("--compiler", choices=("clang", "gcc"), default="clang")
-    parser.add_argument(
-        "--rules-cppm", type=Path, required=True, help="rules_cppm checkout"
-    )
     parser.add_argument("--tine", default=ROOT / "tine", type=Path)
     parser.add_argument("--buck2", default=ROOT / "starter/common/buck2", type=Path)
     parser.add_argument("--address", default="grpc://127.0.0.1:50051")
     parser.add_argument("--llvm-prefix", default=os.getenv("LLVM_PREFIX", "/usr"))
     parser.add_argument("--gcc-prefix", default="/usr")
     args = parser.parse_args()
-    if not args.buck2.is_file() or not (args.rules_cppm / "rules/defs.bzl").is_file():
-        parser.error("provide a Buck2 launcher and a rules_cppm checkout")
+    if not args.buck2.is_file():
+        parser.error("provide a Buck2 launcher")
     args.buck2 = args.buck2.resolve()
     args.tine = args.tine.resolve()
     with tempfile.TemporaryDirectory(prefix="tine-cache-") as tmp:
         base = Path(tmp)
-        shutil.copytree(ROOT / "examples/ports", base / "ports")
-        (base / "registry").mkdir()
-        local_port(base, "tine", ROOT / "rules")
-        local_port(base, "rules_cppm", args.rules_cppm / "rules")
-        subprocess.run(
-            [args.tine, "registry", "build", base / "ports", base / "registry"],
-            check=True,
-        )
         nonce = secrets.token_hex(8)
         projects = [checkout(base, name, args, nonce) for name in ("alpha", "beta")]
         try:

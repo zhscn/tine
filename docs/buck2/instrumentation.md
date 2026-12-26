@@ -107,7 +107,7 @@ paths above assume execution and reporting on the same host.
 ## Existing workspaces
 
 The module rules consume Prelude's configured `CxxToolchainInfo`. The
-[template adapter](../../rules/toolchains/common.bzl) supplies the fields
+template adapter (`rules_cpp_toolchain//toolchains:common.bzl`) supplies the fields
 missing from the basic system and archive toolchains.
 
 - For single DWARF, set `split_debug_mode` to `SplitDebugMode("single")`,

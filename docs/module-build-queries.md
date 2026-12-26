@@ -1,7 +1,8 @@
 # A query model for C++ module builds
 
-[Tine](../README.md) prepares a locked workspace when dependencies change. Developers
-then use ordinary Buck2 targets for builds, tests and editor queries.
+This design study explores dependency preparation and query planning.
+[Tine](../README.md) creates standalone projects. Developers use ordinary
+Buck2 targets for builds, tests and editor queries.
 Prelude and rules_cppm already handle native linking and module compilation.
 Consider a [dedicated C++ planner](#what-a-dedicated-c-planner-buys)
 when distribution needs a single view of the configured toolchain or
@@ -26,11 +27,9 @@ a TLS module.
 | Library distributor | [Candidate distribution policy and ABI ownership](#candidate-distribution-policy-and-abi-ownership) and [native providers](#a-common-native-build-model) |
 | Engine developer | [Workspace queries](#candidate-workspace-extension-on-dice), [module planning on DICE](#a-directly-queryable-module-planner-on-dice) and [evaluation criteria](#choosing-an-implementation) |
 
-The [current CLI](../README.md) supports one workspace manifest, exact
-versions, product dependencies, static registries and local Buck2 cells.
-Examples of author manifests, shared configuration schemas, alternative
-planners and the `cpp.*` and `native.*` rules describe design candidates.
-Use the [registry format](registry.md) for the implemented schema.
+Manifest files, registry protocols, package commands and alternative rules
+in this study are proposals. See the [CLI reference](../README.md#develop-against-the-build-graph)
+for supported commands.
 The [current Buck2 workflow](buck2/README.md) uses `BUCK` files, Prelude
 and rules_cppm. The [Buck2 Extension Language (BXL) example](#selecting-a-target-after-reading-an-artifact-in-bxl)
 runs on Buck2 independently of the proposed frontend.
@@ -627,8 +626,7 @@ reusable across releases. The lockfile and archive paths stay the same.
 
 The workspace owns one `tine.lock`. It records the resolved graph and
 the exact inputs for each external package. The sketch below illustrates
-a candidate multi-registry representation in TOML. Tine currently writes
-a [JSON lockfile](registry.md#locked-workspaces) for a single registry.
+a candidate multi-registry representation in TOML.
 
 ```toml
 schema = 1
@@ -1053,10 +1051,10 @@ explains the design choices behind this division.
 
 | Subsystem | Design references | Implementation on Buck2 |
 | --- | --- | --- |
-| Package versions and dependency resolution | Cargo, Go Modules | [Tine](registry.md#locked-workspaces) resolves exact versions and pins adapter revisions. The [candidate lockfile](#replaying-a-locked-graph) extends that model to workspace members and multiple registries. |
+| Package versions and dependency resolution | Cargo, Go Modules | The proposed resolver matches exact versions and pins adapter revisions. The [candidate lockfile](#replaying-a-locked-graph) extends that model to workspace members and multiple registries. |
 | Registry and source cache | Cargo, Bazel | The [snapshot proposal](#publish-a-consistent-index) uses static HTTP storage. Prelude can fetch declared inputs on demand. [Load-time inputs](#when-sources-must-exist-before-loading) require earlier preparation. |
 | Workspace organization | Cargo workspaces, Reindeer | The [package tool](#an-independent-package-tool) can prepare local cells or expose a catalog through [one dependency cell](#one-cell-for-third-party-products). The root registers the cells. |
-| Incremental workspace updates | Buck2 configuration, DICE | [Per-package files](#limiting-invalidation-in-stock-buck2) limit re-evaluation today. [Workspace projections](#candidate-workspace-extension-on-dice) would let the engine track the same dependencies directly. |
+| Incremental workspace updates | Buck2 configuration, DICE | [Per-package files](#limiting-invalidation-in-stock-buck2) can limit re-evaluation. [Workspace projections](#candidate-workspace-extension-on-dice) would let the engine track the same dependencies directly. |
 | Products within a package | SwiftPM | The frontend maps [each consumer's selection](#products-and-configuration) to stable labels. Starlark declares the targets that implement them. |
 | Package configuration | Conan options, Buck2 constraints | The frontend collects [exported settings and requirements](#configuration-schema-and-constraints). Project configuration selects values and Starlark maps them to rule attributes. |
 | Several named modules in one library | SwiftPM, mcpp | A single `cxx_module` can publish several names and supply one archive or shared library. |

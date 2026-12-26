@@ -1,23 +1,37 @@
-"""Test the published component contract, including local and worker builds."""
+"""Test project-declared SDK archives on Linux, locally and on a loopback worker."""
 
 import json
 import os
+import shutil
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import remote
 
-LLVM = """
-[toolchain]
-compiler = "clang@23.1.8-1"
-runtime = "libcxx@23.1.8-2"
-"""
+ARCHIVES = Path(os.environ["TINE_SDK_ARCHIVES"]).resolve()
 
 
 class SDK(remote.Remote):
+    def configure(self, archives, **options):
+        root = self.work / "buck/toolchains"
+        lines = ['load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")']
+        for name in ["clang", "source", *archives]:
+            archive = name + ".tar.zst"
+            shutil.copyfile(ARCHIVES / archive, root / archive)
+            lines.append(f'extract_archive(name="{name}", src="{archive}")')
+        args = dict(
+            distribution=":clang",
+            runtime_sources=":source",
+            runtime_jobs=int(os.environ.get("TINE_RUNTIME_JOBS", "4")),
+            **options,
+        )
+        lines.append(
+            "cpp_toolchains(" + ", ".join(f"{k}={v!r}" for k, v in args.items()) + ")"
+        )
+        self.write("buck/toolchains/BUCK", "\n".join(lines))
+
     def test_linux_targets(self):
         # The CLI and the test harness must reuse the same Buck2 daemon.
         self.enterContext(patch.dict(os.environ, BUCK2=str(self.buck)))
@@ -42,32 +56,32 @@ class SDK(remote.Remote):
             int main()""",
         )
         profiles = {}
-        data = LLVM + 'default = "arm64"\n'
+        targets = {}
+        archives = []
         for name, triple, root in (
-            ("x86_64", "x86_64-unknown-linux-gnu", "el7@2026.12.1-1"),
-            ("arm64", "aarch64-unknown-linux-gnu", "el8@2026.12.1-1"),
-            ("arm_musl", "aarch64-unknown-linux-musl", "musl@2026.12.1-1"),
-            ("x86_musl", "x86_64-unknown-linux-musl", "musl@2026.12.1-1"),
+            ("arm64", "aarch64-unknown-linux-gnu", "el8"),
+            ("x86_64", "x86_64-unknown-linux-gnu", "el7"),
+            ("arm_musl", "aarch64-unknown-linux-musl", "musl"),
+            ("x86_musl", "x86_64-unknown-linux-musl", "musl"),
         ):
+            sdk = root + "-" + triple
+            libcxx = "libcxx-" + triple
+            archives.extend([sdk, libcxx])
             for mode in ("static", "shared"):
                 key = name if mode == "static" else name + "_shared"
-                profiles[key] = triple, mode
-                data += f'[toolchain.targets.{key}]\ntriple="{triple}"\nsysroot="{root}"\nlinkage="{mode}"\n'
-        self.write("tine.toml", data)
-        subprocess.run(["tine", "sync"], cwd=self.work, check=True)
-        lock = (self.work / "tine.lock").read_bytes()
-        for args, strategy, roles in (
-            ([], "prebuilt", {"compiler", "sysroot", "runtime"}),
-            (
-                ["-m", "build_runtime"],
-                "source",
-                {"compiler", "sysroot", "runtime_source"},
-            ),
-            (
-                ["-m", "release", "-m", "msan"],
-                "msan",
-                {"compiler", "sysroot", "runtime", "runtime_source"},
-            ),
+                profiles[key] = triple, mode, ARCHIVES / (sdk + ".json")
+                targets[key] = (
+                    f'struct(triple="{triple}", sysroot=":{sdk}", runtime=":{libcxx}", linkage="{mode}")'
+                )
+        self.configure(archives)
+        self.write(
+            "buck/rules_cpp_toolchain/config/targets.bzl",
+            "TARGETS = {" + ", ".join(f'"{k}": {v}' for k, v in targets.items()) + "}",
+        )
+        for args, strategy in (
+            ([], "prebuilt"),
+            (["-m", "build_runtime"], "source"),
+            (["-m", "release", "-m", "msan"], "msan"),
         ):
             result = json.loads(
                 subprocess.check_output(
@@ -77,15 +91,6 @@ class SDK(remote.Remote):
             )
             self.assertEqual(result["runtime"]["strategy"], strategy)
             self.assertEqual(result["runtime"]["profile"], "x86_64")
-            self.assertEqual({p["role"] for p in result["inputs"]}, roles)
-            for pin in result["inputs"]:
-                self.assertIn(pin["manifest_sha256"].encode(), lock)
-                self.assertIn(pin["artifact_sha256"].encode(), lock)
-            abi = next(p["abi"] for p in result["inputs"] if p["role"] == "sysroot")
-            self.assertEqual(abi["libc_version"], "2.17")
-            self.assertEqual(abi["cpu_isa"], "x86-64")
-            self.assertEqual(result["runtime"]["cpu_isa"], abi["cpu_isa"])
-            self.assertTrue(abi["linux_uapi"])
             if strategy == "msan":
                 self.assertIn("sdk_runtime", result["seed"])
                 self.assertIn("root//buck/config:lto", result["removed"])
@@ -120,14 +125,23 @@ class SDK(remote.Remote):
         self.assertEqual(self.output("//gen:check").read_text().strip(), "host")
         self.buck2("build", "//app:app?arm64", "//app:app?x86_64")
         initial = self.output("//app:app")
-        self.run_target(initial, *profiles["arm64"])
-        for key, (triple, mode) in profiles.items():
+        self.run_target(initial, *profiles["arm64"][:2])
+        for key, (triple, mode, abi) in profiles.items():
             with self.subTest(target=triple, linkage=mode):
                 exe = self.output("//app:app", "-m", key)
                 self.run_target(exe, triple, mode, "-m", key)
                 report = json.loads(
                     subprocess.check_output(
-                        ["tine", "audit", "//app:app", "--json", "-m", key],
+                        [
+                            "tine",
+                            "audit",
+                            "//app:app",
+                            "--abi-file",
+                            abi,
+                            "--json",
+                            "-m",
+                            key,
+                        ],
                         cwd=self.work,
                     )
                 )
@@ -135,16 +149,16 @@ class SDK(remote.Remote):
                 self.assertEqual(report["target"], triple)
                 self.assertEqual(Path(report["images"][0]["path"]), exe.resolve())
                 self.assertEqual(
-                    report["abi"]["libc"], "musl" if triple.endswith("-musl") else "glibc"
+                    report["abi"]["libc"],
+                    "musl" if triple.endswith("-musl") else "glibc",
                 )
         self.assertEqual(initial, self.output("//app:app"))
         self.assertEqual(self.actions(), [])
-        self.assertEqual(lock, (self.work / "tine.lock").read_bytes())
         self.run_target(
             self.output(
                 "//app:app", "--target-platforms", "root//buck/config:sdk-x86_64"
             ),
-            *profiles["x86_64"],
+            *profiles["x86_64"][:2],
             "-m",
             "x86_64",
         )
@@ -172,31 +186,25 @@ class SDK(remote.Remote):
                 [exe], env=dict(os.environ, LD_LIBRARY_PATH=str(lib)), check=True
             )
 
-    def test_managed_runtime(self):
+    def test_runtime_cache(self):
         self.start_worker()
-        lock = None
+        triple = "x86_64-unknown-linux-gnu"
         for mode, image, expected in (
-            ("@cache", "local", "Local"),
-            ("@cache", "local", "Cache"),
-            ("@remote", "worker", "Re"),
+            ("@buck/cache", "local", "Local"),
+            ("@buck/cache", "local", "Cache"),
+            ("@buck/remote", "worker", "Re"),
         ):
-            if lock:
+            if expected != "Local":
                 self.use_starter()
-                self.write("tine.lock", lock)
-            self.write("tine.toml", LLVM + 'sysroot = "el7@2026.12.1-1"')
-            self.replace(
-                "buck/toolchains/BUCK",
-                "cpp_toolchains()",
-                f'cpp_toolchains(runtime_environment="{image}")',
+            self.configure(
+                ["el7-" + triple, "libcxx-" + triple],
+                target_triple=triple,
+                sysroot=":el7-" + triple,
+                runtime_prefix=":libcxx-" + triple,
+                runtime_environment=image,
             )
             self.replace(
                 "app/main.cc", "import math;", "import math;\nimport std.compat;"
-            )
-            if not lock:
-                subprocess.run(["tine", "lock"], check=True, cwd=self.work)
-                lock = (self.work / "tine.lock").read_text()
-            subprocess.run(
-                ["tine", "sync", "--locked", "--offline"], check=True, cwd=self.work
             )
             actions = self.executors("build", mode, "//app:app", "-m", "msan")
             self.assertEqual(actions.get("llvm_runtime"), {expected}, actions)
@@ -226,28 +234,9 @@ class SDK(remote.Remote):
                     )
                     self.assertNotIn("llvm_runtime", actions, (variant, actions))
 
-        # Materialize the same pins for the local directory input tests.
-        env = os.environ.copy()
-        for key, label in (
-            ("LLVM_PREFIX", "compiler"),
-            ("TINE_SYSROOT", "sysroot"),
-            ("TINE_RUNTIME_PREFIX", "runtime"),
-            ("TINE_RUNTIME_SOURCES", "sources"),
-        ):
-            env[key] = str(self.output("toolchains//:sdk_" + label).resolve())
-        subprocess.run(
-            [
-                sys.executable,
-                Path(__file__).with_name("integration.py"),
-                "Project.test_source_runtime",
-            ],
-            env=env,
-            check=True,
-        )
-
 
 if __name__ == "__main__":
     unittest.main(
-        defaultTest=["SDK.test_linux_targets", "SDK.test_managed_runtime"],
+        defaultTest=["SDK.test_linux_targets", "SDK.test_runtime_cache"],
         verbosity=2,
     )

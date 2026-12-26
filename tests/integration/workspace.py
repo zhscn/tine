@@ -29,7 +29,7 @@ class Workspace(unittest.TestCase):
         self.buck = Path(self.buck).resolve()
         temp = tempfile.TemporaryDirectory(prefix="rules-cppm-")
         self.addCleanup(temp.cleanup)
-        self.work = Path(temp.name)
+        self.work = Path(temp.name) / "project"
         self.install_template(self.work)
         shutil.copytree(ROOT / "examples/native", self.work / "example")
         self.prefix = os.environ.get("LLVM_PREFIX", "/usr")
@@ -202,21 +202,18 @@ llvm_prefix = {self.prefix}""",
         return list(expand(entry["arguments"]))
 
     def install_template(self, project, gcc=False):
-        templates = ROOT / "starter"
-        for layer in ("common", "gcc" if gcc else "clang"):
-            shutil.copytree(templates / layer, project, dirs_exist_ok=True)
-        shutil.copytree(ROOT / "rules", project / "buck/tine")
-        shutil.copytree(
-            Path(os.environ["TINE_RULES_CPPM"]) / "rules",
-            project / "buck/rules_cppm",
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        command = ["tine", "new"]
+        if gcc:
+            command.append("--gcc")
+        result = subprocess.run(
+            [*command, project], check=False, text=True, capture_output=True
         )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def use_starter(self, *options):
-
         temp = tempfile.TemporaryDirectory(prefix="rules-consumer-")
         self.addCleanup(temp.cleanup)
-        project = Path(temp.name)
+        project = Path(temp.name) / "project"
         self.install_template(project, gcc="--gcc" in options)
         shutil.copy(self.work / ".buckconfig.local", project)
         self.work = project

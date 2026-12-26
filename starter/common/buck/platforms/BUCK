@@ -1,4 +1,4 @@
-load("@tine//platforms:defs.bzl", "remote_platform")
+load("@rules_cpp_toolchain//platforms:defs.bzl", "remote_platform")
 
 properties = json.decode(read_root_config("remote", "properties", "{}"))
 

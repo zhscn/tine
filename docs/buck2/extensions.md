@@ -34,7 +34,7 @@ edit that declaration and remove any `nightly_features = False` setting.
 
 ```python
 load("@prelude//toolchains:rust.bzl", "system_rust_toolchain")
-load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
 
 cpp_toolchains()
 
@@ -139,7 +139,7 @@ Prelude and named modules. Run these commands in the generated project.
 ./buck2 build //app:app -m asan
 ```
 
-For an existing starter, select `compiler = gcc` under `[tine]` in
+For an existing starter, select `compiler = gcc` under `[rules_cppm]` in
 [.buckconfig.d/compiler](../../starter/gcc/.buckconfig.d/compiler). The same
 `cpp_toolchains()` call configures Prelude and the module tools.
 For a machine-specific installation, set the absolute prefix in the

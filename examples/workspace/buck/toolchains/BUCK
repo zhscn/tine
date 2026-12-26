@@ -1,3 +1,0 @@
-load("@tine//toolchains:defs.bzl", "cpp_toolchains")
-
-cpp_toolchains()

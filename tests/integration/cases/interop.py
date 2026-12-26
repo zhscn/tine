@@ -67,6 +67,11 @@ class Interop:
         self.check_interface_import()
 
     @unittest.skipUnless(os.environ.get("RULES_CPPM_GCC"), "requires GCC modules")
+    def test_gcc_standalone_consumer(self):
+        self.use_starter("--gcc")
+        self.check_standalone_consumer(gcc=True)
+
+    @unittest.skipUnless(os.environ.get("RULES_CPPM_GCC"), "requires GNU modules")
     def test_gcc_module_test_configuration(self):
         self.use_starter("--gcc")
         self.check_module_test_configuration()

@@ -9,7 +9,7 @@ and the order of compilation can then change without changing any labels.
 | Source layout | Rule |
 | --- | --- |
 | Primary interface, partitions and implementation units for one name | `cxx_module` |
-| Module with private inline tests in the tine starter | [`mtest_module`](#module-tests) |
+| Module with inline or public API tests in a Tine project | [`project_module`](#module-tests) |
 | Executable with translation units that import named modules | `cxx_module_binary` |
 | Ordinary sources or a public header tree | Prelude `cxx_library` |
 | Executable that uses only textual interfaces | Prelude `cxx_binary` |
@@ -126,10 +126,28 @@ can also follow `export import` through interface partitions.
 
 ## Module tests
 
-The [starter](../../starter/common/math/BUCK) associates the
-module with its integration test in every mode. Debug also registers
-the unit runner through the module's `tests` attribute.
-Choose the test by the code it needs to reach.
+The starter includes [mtest and a GoogleTest adapter](../../starter/common/vendor/).
+Use the project's
+[`project_module`](../../starter/common/buck/testing.bzl) to declare the
+module and its tests together in [`math/BUCK`](../../starter/common/math/BUCK).
+
+```python
+load("//buck:testing.bzl", "project_module")
+
+project_module(
+    name = "math",
+    srcs = ["math.cppm", "square.cc"],
+    integration_srcs = ["test.cc"],
+    visibility = ["PUBLIC"],
+)
+```
+
+In the root cell, the macro attaches a private unit runner in Debug and
+a public API test in every mode when you set `integration_srcs`. Both
+use the same compiled module as the application. When another workspace
+[imports this project](dependencies.md#import-a-library) as a cell, the
+macro registers only `cxx_module`. The consumer supplies the build rules
+and can omit both test packages.
 
 | Command | What runs |
 | --- | --- |
@@ -173,25 +191,10 @@ MTEST_CASE("multiply opposite signs") { MTEST_CHECK_EQ(multiply(-2, 3), -6); }
 #endif
 ```
 
-Use the project's [`mtest_module`](../../starter/common/buck/testing/defs.bzl)
-for modules with inline cases. Pass ordinary `cxx_module` attributes and
-list any additional test targets in `tests`.
-
-```python
-load("//buck/testing:defs.bzl", "mtest_module")
-
-mtest_module(
-    name = "math",
-    srcs = ["math.cppm", "square.cc"],
-    tests = [":integration"],
-    visibility = ["PUBLIC"],
-)
-```
-
 In Debug, the helper privately defines `ENABLE_TEST` and `MTEST_SECTION`
-for scanning and compilation. The [macros](../../starter/common/vendor/mtest/include/mtest/mtest.h)
+for scanning and compilation. The macros
 put case pointers in a linker section named after a hash of the C++ module
-name. The [runner](../../starter/common/vendor/mtest/src/main.cc)
+name. The runner
 walks just that section, so dependencies can register cases with the same
 names. Only the unit runner forces all members of the module's static PIC
 archive into the link. This retains partitions containing only private
@@ -223,22 +226,22 @@ field from `--list-ids` to `--id`. This ID uses the compiled file path and
 line. Refresh it after moving the case. Each selector overrides the
 `MTEST_FILTER` environment substring. Empty selections and ambiguous IDs fail.
 
-For multiple tested modules in one package, set `unit = "math_unit"`
-to give a runner its own target name. Use `cxx_module` directly for a
-module with no inline cases.
+Use `unit = None` when the module has no inline cases. Omit
+`integration_srcs` to skip the public API test. If a package contains
+multiple modules, give their runners distinct names with `unit` and
+`integration`. Add other local test labels through `tests`.
 
-The root [PACKAGE](../../starter/common/PACKAGE) calls
-`cpp_config()`. It enables inline tests in the root cell and disables
-them in dependency cells. Pass `inline_tests = False` to that call to
-disable them for the project. To override the inherited policy for a
-package and its children, add the following to its `PACKAGE`.
+To disable inline tests for a root-cell package tree, put the following in
+its `PACKAGE`. Put all `load` calls before configuration declarations.
 
 ```python
-load("//buck/config:defs.bzl", "set_inline_tests")
+load("//buck:testing.bzl", "set_inline_tests")
 
 set_inline_tests(False)
 ```
 
+A child package can call `set_inline_tests(True)` to opt back in.
+The setting applies only inside the root cell.
 Release and fastbuild omit the inline cases in every package.
 
 ### Test the public interface
@@ -255,32 +258,13 @@ import math;
 TEST(Math, Square) { EXPECT_EQ(square(-3), 9); }
 ```
 
-Use `cxx_module_binary` for import scanning and Prelude's `sh_test` to
-run the binary. The [GoogleTest package](../../starter/common/vendor/gtest/BUCK)
-supplies the entry point. The environment flag makes a missing test
-registration fail under Buck2.
+`project_module` builds `<name>-test` with `cxx_module_binary`, links the
+module and `gtest//:gtest_main`, then registers the executable with
+Prelude's `sh_test`. Put dependencies needed only by the importer in
+`integration_deps`. Use `integration_env` for its environment. The runner
+sets `GTEST_FAIL_IF_NO_TEST_LINKED=1` by default.
 
-```python
-load("@rules_cppm//:defs.bzl", "cxx_module_binary")
-load("//buck/testing:defs.bzl", "GTEST_MAIN")
-
-cxx_module_binary(
-    name = "math-test",
-    srcs = ["test.cc"],
-    deps = [":math", GTEST_MAIN],
-)
-
-sh_test(
-    name = "integration",
-    test = ":math-test",
-    env = {"GTEST_FAIL_IF_NO_TEST_LINKED": "1"},
-    labels = ["integration", "buck2_run_from_project_root"],
-)
-```
-
-`GTEST_MAIN` selects the workspace's `gtest//:gtest_main` when configured.
-A library loaded as a source cell can also use its own `//vendor/gtest:gtest_main`
-package. Building just the application or unit runner skips GoogleTest.
+Building just the application or unit runner skips GoogleTest.
 A recursive `./buck2 build //...` includes the integration binary in every mode.
 Run `./buck2 run //math:math-test -- --gtest_filter=Math.Square` to select
 one case.
@@ -291,23 +275,23 @@ declarations, pass `tine modules check` a module target such as
 
 ### Run tests on a worker
 
-`./buck2 test @remote //math:math` prefers workers for the build. Prelude
+`./buck2 test @buck/remote //math:math` prefers workers for the build. Prelude
 selects the executor for the test process independently. Keep tests local
 when they need services or files available only on the developer's machine.
 
-For a self-contained test, set `remote_execution` on the
-`sh_test` in `math/BUCK` or on the `cxx_test` in `buck/testing/defs.bzl`.
+For a self-contained test, set `integration_remote_execution` on the
+`project_module` call in `math/BUCK`.
 Declare runtime data in `resources` and ensure the worker
 can run the target binary and load its shared libraries.
 
 ```python
-remote_execution = {
+integration_remote_execution = {
     "capabilities": json.decode(read_root_config("remote", "properties", "{}")),
     "use_case": "buck2-default",
 } if read_root_config("build", "execution_platforms") == "//buck/platforms:remote" else None,
 ```
 
-Run the test with and without `@remote`. After each invocation, check
+Run the test with and without `@buck/remote`. After each invocation, check
 `./buck2 log what-ran` for `test.run`. The build summary counts compilation
 and link actions separately from test execution.
 

@@ -5,6 +5,36 @@ from workspace import ASAN, RELEASE
 
 
 class Dependencies:
+    def test_standalone_consumer(self):
+        self.check_standalone_consumer(gcc=False)
+
+    def check_standalone_consumer(self, gcc):
+        # A clean checkout uses only the files tracked by the project.
+        library = self.work.parent / "library"
+        self.install_template(library, gcc=not gcc)
+        (library / "PACKAGE").write_text(
+            'load("@rules_cpp_toolchain//config:defs.bzl", "cpp_config")\n'
+            'cpp_config(defaults = ["release"])\n'
+        )
+        revision = self.git_commit(library, "standalone library")
+        self.git_cell("calc", library, revision)
+        shutil.rmtree(self.work / "math")
+        for name in ("mtest", "gtest"):
+            self.replace(".buckconfig", f"{name} = vendor/{name}\n", "")
+            shutil.rmtree(self.work / "vendor" / name)
+        self.replace("app/BUCK", "//math:math", "calc//math:math")
+        self.assertEqual(
+            self.buck2("targets", "calc//math:").strip(), "calc//math:math"
+        )
+        for mode in ((), RELEASE):
+            self.buck2("run", "//app:app", *mode)
+            db = self.compdb("//app:app", *mode)
+            impl = next(entry for entry in db if entry["file"].endswith("square.cc"))
+            args = self.arguments(impl)
+            self.assertNotIn("-DENABLE_TEST=1", args)
+            self.assertEqual("-DNDEBUG" in args, mode == RELEASE)
+            self.assertEqual("-stdlib=libc++" in args, not gcc)
+
     def test_vendor_sources(self):
         self.use_starter()
         payload = self.tarball(
@@ -157,16 +187,13 @@ class Dependencies:
         self.git_cell("calc", repo, rev)
         self.replace("app/BUCK", "//math:math", "calc//math:math")
         self.buck2("run", "//app:app", *RELEASE)
-        # A direct invocation on an external cell has no consuming target
-        # from which to inherit the host platform.
-        self.buck2(
-            "test",
-            "calc//math:math",
-            "--target-platforms",
-            "prelude//platforms:default",
-            "-m",
-            "debug",
+        # Even when the consumer has both test packages, only its own tests
+        # belong to the root workspace.
+        self.assertEqual(
+            self.buck2("targets", "calc//math:").strip(), "calc//math:math"
         )
+        self.assertNotIn("mtest//:", self.buck2("cquery", "deps(//app:app)"))
+        self.buck2("test", "//math:math")
         self.write(
             ".buckconfig", config.replace("[cells]", "[cells]\ncalc = vendor/calc")
         )
@@ -174,15 +201,12 @@ class Dependencies:
         self.assertNotIn("mtest//:", self.buck2("cquery", "deps(//app:app)"))
         self.write(
             "vendor/calc/math/PACKAGE",
-            'load("//buck/config:defs.bzl", "set_inline_tests")\nset_inline_tests(True)',
+            'load("//buck:testing.bzl", "set_inline_tests")\nset_inline_tests(True)',
         )
-        self.assertIn("mtest//:mtest ", self.buck2("cquery", "deps(//app:app)"))
-        self.buck2(
-            "test",
-            "calc//math:unit",
-            "--target-platforms",
-            "prelude//platforms:default",
+        self.assertEqual(
+            self.buck2("targets", "calc//math:").strip(), "calc//math:math"
         )
+        self.assertNotIn("mtest//:", self.buck2("cquery", "deps(//app:app)"))
         self.assertNotIn("mtest//:", self.buck2("cquery", "deps(//app:app)", *RELEASE))
         self.replace("vendor/calc/math/square.cc", "return x * y;", "return x * y + 1;")
         self.assert_program("//app:app", 1, *RELEASE)
@@ -213,7 +237,7 @@ class Dependencies:
         for name, dep in [("a", "fmt"), ("b", "formatting")]:
             self.use_starter()
             self.git_cell(dep, fmt, old)
-            self.replace("PACKAGE", "cpp_config()", 'cpp_config(defaults=["debug"])')
+            self.replace("PACKAGE", 'defaults = ["debug"]', 'defaults = ["release"]')
             self.write(
                 "lib/BUCK",
                 f"""

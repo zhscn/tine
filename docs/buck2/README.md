@@ -14,20 +14,18 @@ For individual tasks, jump to the [guides](#guides).
 
 ## Start a project
 
-Choose a new directory outside existing Buck2 workspaces. Tine copies its
-[embedded starter](../../starter/) and [rules](../../rules/), creates
-`tine.toml` and sets up ignores for generated dependency cells. It
-fetches the latest stable `rules_cppm` release (`v0.5.0+`) via Git
-into `buck/rules_cppm/` and initializes a Git repository. To pin the rules,
-use `--rules=v0.7.0`. For GCC 16 add `--gcc`. Check `buck/rules_cppm/VERSION`
-for the selected tag and full commit ID. Buck2 builds from the local copy.
+Choose a new directory outside existing Buck2 workspaces. Tine copies the
+[starter](../../starter/) and initializes Git when available. Add `--gcc`
+to select GCC 16.
 
 ```sh
 tine new demo
 cd demo
 ```
 
-Commit the generated files together. The workspace builds with Buck2 alone.
+Commit the generated files, including the compiler preset, rule cells and
+test sources. A fresh checkout is ready to build with `./buck2`.
+
 With Clang and `rules_cppm` v0.7.0 or newer, run
 [`tine check --syntax`](tools.md#clang-syntax-and-semantic-checks) for quick
 compiler feedback. Use [tine](tools.md#optional-developer-tools) for incremental
@@ -40,7 +38,7 @@ matching LLVM installation. Use a local installation or
 [let Buck2 supply LLVM](workspace.md#let-buck2-supply-llvm) from a
 pinned archive. The [launcher](../../starter/common/buck2) downloads Buck2 and its
 bundled Prelude on first use. The [Linux workflow](../../.github/workflows/buck2.yml)
-pins a complete toolchain with Clang, clang-scan-deps, LLVM archive tools,
+installs Clang, clang-scan-deps, LLVM archive tools,
 LLD, compiler-rt and libc++ with its standard module sources.
 
 On macOS, use [LLVM with the Apple SDK](workspace.md#using-llvm-on-macos).
@@ -67,12 +65,11 @@ The default Debug configuration runs two [tests](modules.md#module-tests).
 The application and both tests share one Debug build of `math`.
 
 - `./buck2 test //math:unit` runs a private helper's inline case using
-  [mtest](../../starter/common/vendor/mtest/), included in the
-  template. The application and unit runner can build before GoogleTest
+  the included `mtest` cell. The application and unit runner can build before GoogleTest
   has been downloaded.
 - `./buck2 test //math:integration` runs a separate importer that checks
   `square(-3)`. Its first build fetches
-  [GoogleTest 1.17.0](../../starter/common/vendor/gtest/BUCK).
+  GoogleTest 1.17.0.
 
 Release and fastbuild omit inline cases. Run
 `./buck2 test //math:math -m release` to check the public API in Release.
@@ -81,18 +78,19 @@ build fails, see [workspace setup](workspace.md#check-a-configured-toolchain).
 
 ## How the targets fit together
 
-The [math package](../../starter/common/math/BUCK) defines
-the module with [`mtest_module`](modules.md#module-tests) and a separate
-consumer for integration testing. For a library with no inline cases,
-use `cxx_module` directly. Exclude program entry points from its source list.
+The [math package](../../starter/common/math/BUCK) uses one
+[`project_module`](modules.md#module-tests) call. Keep the integration
+test out of the module's source list so it imports the public interface
+like an application.
 
 ```python
-load("@rules_cppm//:defs.bzl", "cxx_module")
+load("//buck:testing.bzl", "project_module")
 
-cxx_module(
+project_module(
     name = "math",
     srcs = glob(["**/*.cppm", "**/*.cc"], exclude = ["test.cc"]),
     headers = glob(["**/*.h", "**/*.hpp"]),
+    integration_srcs = ["test.cc"],
     visibility = ["PUBLIC"],
 )
 ```
@@ -133,10 +131,10 @@ both the import scan and the compiled code.
 
 Add files under either package to extend its target. A nested `BUCK`
 starts a new package. The workspace selects the compiler in `.buckconfig.d/compiler`.
-The [Tine cell](../../rules/) provides constraints,
+The `rules_cpp_toolchain` cell provides constraints,
 aliases and toolchain rules. Set project defaults in `PACKAGE` and
-pass project flags in `buck/toolchains/BUCK`. Updating the [rule cell](workspace.md#update-the-local-rule-cell)
-leaves those project choices intact. Both presets support integration tests.
+pass project flags in `buck/toolchains/BUCK`. Preserve project settings when
+[updating rule cells](workspace.md#update-the-rule-cells). Both presets support integration tests.
 Release uses ThinLTO with Clang and
 [`-flto` with GCC](extensions.md#gcc-backend).
 
@@ -152,15 +150,17 @@ Prelude-only command.
 
 ## Use a library across projects
 
-Commit the module sources and their BUCK files together. Another project
-can [load the repository as a Git cell](dependencies.md#import-a-library)
+Commit the module sources, BUCK files and `buck/testing.bzl` together.
+A consumer can [import the library as a cell](dependencies.md#import-a-library)
 named `calc` and depend on `calc//math:math`. Its C++ code still imports
-`math`. The consuming project selects the compiler and pins each
+`math`. In that cell, `project_module` registers only the module. The
+consumer chooses the compiler and pins each
 [shared dependency](dependencies.md#share-a-transitive-dependency) once.
 
 ## Build third-party sources
 
-For libraries that need a local build definition, keep a BUCK file and any
+See the [fmt example](../../README.md#try-fmt-in-a-buck2-project) for
+a cell exposing both `fmt//:fmt` and `fmt//module:fmt`. Keep the BUCK file and any
 patches in `vendor/<library>/`. Use Prelude's [`http_archive`](dependencies.md#build-fmt-from-source)
 or [`git_fetch`](dependencies.md#adapt-a-library-in-a-local-cell) to
 pin the source and [`genrule`](dependencies.md#apply-a-patch) to apply

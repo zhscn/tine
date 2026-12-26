@@ -1,6 +1,6 @@
 # Workspace setup
 
-A project keeps its own copy of the rules. Put the [starter project](README.md#start-a-project)
+Each project checks in its build rules and configuration. Put the [starter project](README.md#start-a-project)
 outside other Buck2 workspaces so that `./buck2` selects the new root.
 If a target appears to be missing, run `./buck2 root --kind project` and
 check the reported directory before changing any labels.
@@ -9,17 +9,16 @@ check the reported directory before changing any labels.
 | --- | --- |
 | [buck2](../../starter/common/buck2) | DotSlash pin for Buck2 and its bundled Prelude |
 | [.buckconfig](../../starter/common/.buckconfig) | Cells, aliases, execution platform and target platform selection |
-| [PACKAGE](../../starter/common/PACKAGE) | Default modifiers, project presets and inline test policy |
-| [buck/config/](../../starter/common/buck/config/) | Constraint registration and project inline test policy |
-| [buck/platforms/](../../starter/common/buck/platforms/) | Execution platforms selected by [@cache](../../starter/common/cache) or [@remote](../../starter/common/remote) |
-| [buck/tine/](../../rules/) | Pinned Tine cell with compiler presets, toolchain adapters and execution platform rules |
+| [PACKAGE](../../starter/common/PACKAGE) | Default modifiers and project presets |
+| [buck/config/](../../starter/common/buck/config/) | Constraint and platform registration |
+| [buck/platforms/](../../starter/common/buck/platforms/) | Execution platforms selected by [@buck/cache](../../starter/common/buck/cache) or [@buck/remote](../../starter/common/buck/remote) |
 | `.buckconfig.d/compiler` | Workspace compiler family, [Clang](../../starter/clang/.buckconfig.d/compiler) or [GCC](../../starter/gcc/.buckconfig.d/compiler) |
 | [buck/toolchains/BUCK](../../starter/common/buck/toolchains/BUCK) | Workspace registration and project-specific flags |
-| [buck/testing/](../../starter/common/buck/testing/) | `mtest_module` and GoogleTest entry point selection |
+| [buck/rules_cppm/](../../starter/common/buck/rules_cppm/) | Named module rules and compiler helpers |
+| [buck/rules_cpp_toolchain/](../../starter/common/buck/rules_cpp_toolchain/) | Compiler settings, constraints and optional SDK profiles |
+| [vendor/](../../starter/common/vendor/) | mtest sources and GoogleTest build adapter |
+| [buck/testing.bzl](../../starter/common/buck/testing.bzl) | `project_module` and the root cell's test policy |
 | [math/BUCK](../../starter/common/math/BUCK) | Example module with inline and integration tests |
-| [vendor/mtest/](../../starter/common/vendor/mtest/) | Shared C++20 module, macro header and runner with [Buck2 targets](../../starter/common/vendor/mtest/BUCK) |
-| [vendor/gtest/BUCK](../../starter/common/vendor/gtest/BUCK) | Pinned GoogleTest archive and main for integration tests |
-| [buck/rules_cppm/](https://github.com/zhscn/rules_cppm/tree/main/rules/) | Named module rules, build tools and the generated `VERSION` file |
 | `app/BUCK` | Application and its module dependency |
 | `.buckconfig.local` | Local installation paths, ignored by Git |
 
@@ -31,7 +30,7 @@ library development files. The launcher selects a native binary for Linux
 `clang++`, `clang-scan-deps`, `llvm-ar`, `llvm-ranlib` and `llvm-nm`.
 On Linux, include LLD, compiler-rt and libc++. Include the standard library module sources and manifest for
 `import std;`. The [Linux workflow](../../.github/workflows/buck2.yml) lists
-the archives, checksums and extraction layout for Clang 23.1.8.
+the Fedora packages used for both compiler families.
 The [launcher](../../starter/common/buck2) uses the Buck2 release dated 2026-12-15.
 Run `./buck2 --version` once online to populate the DotSlash cache.
 
@@ -66,137 +65,109 @@ own named modules work with the SDK headers alone.
 
 ### Using clangup on Linux
 
-In a Clang starter on x86-64 or AArch64 Linux, put exact
-[clangup releases](https://github.com/zhscn/clangup/blob/main/docs/toolchains.md)
-in `tine.toml`. Keep the starter's `cpp_toolchains()` registration. For example,
-this configuration targets x86-64 Linux with the EL7 glibc baseline.
+Choose the compiler for the execution host and a matching runtime for
+each target. The Linux runtime supplies libc++, libc++abi, libunwind and
+compiler-rt. A sysroot supplies the target C library and headers.
+Keep the compiler, runtime and optional runtime sources on the same LLVM
+version. The project owns the archive pins and compatibility policy.
 
-```toml
-[toolchain]
-compiler = "clang@23.1.8-1"
-runtime = "libcxx@23.1.8-2"
-target = "x86_64-unknown-linux-gnu"
-sysroot = "el7@2026.12.1-1"
-linkage = "static"
+For a single SDK, put the following declarations in
+`buck/toolchains/BUCK`. This example uses local clangup component archives
+under `buck/toolchains/archives/`. To download them instead, replace
+each `extract_archive` with a [pinned `http_archive`](#let-buck2-supply-llvm)
+of the same name. Buck2 extracts the selected archives on the execution
+platform. Configure `runtime_sources` for source builds and MSan.
+
+```python
+load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
+
+extract_archive(name = "clang", src = "archives/clang.tar.zst")
+extract_archive(name = "libcxx", src = "archives/libcxx.tar.zst")
+extract_archive(name = "el7", src = "archives/el7.tar.zst")
+extract_archive(name = "source", src = "archives/source.tar.zst")
+
+cpp_toolchains(
+    standard = "23",
+    distribution = ":clang",
+    target_triple = "x86_64-unknown-linux-gnu",
+    sysroot = ":el7",
+    runtime_prefix = ":libcxx",
+    runtime_sources = ":source",
+)
 ```
 
-Run `tine sync` and commit the manifest and `tine.lock`. In a fresh checkout,
-run `tine sync --locked`. Tine records the release, triple and SHA-256 of
-each manifest and archive. The generated `[tine.sdk]` section in
-`.buckconfig.d/tine` supplies URLs and digests to Prelude's `http_archive`.
-Buck2 fetches archives on demand. `--offline` applies to Tine's metadata
-and package preparation. Buck2 needs its own local inputs for an offline
-build. Set `TINE_SDK_URL` to a trusted HTTP(S) mirror of the release tree
-before sync to use a different origin.
-
-Tine reads the `sdk` contract from each verified clangup manifest. It
-checks roles, the driver family, required compiler and sysroot versions,
-target triples and supported linkage. The lock keeps those requirements
-for offline checks. A package revision can change independently of its
-upstream version. A target with a sysroot also pins the runtime source
-archive. Treat that archive as executable build code.
-
-The sysroot selector pins a snapshot. For example, `el7@2026.12.1-1`
-identifies a package containing glibc 2.17 and the CentOS 7 Linux UAPI
-headers. The snapshot number is independent of both versions.
-`tine.lock` stores the publisher's `sdk.abi` with each managed Linux sysroot
-and runtime. The two contracts must agree. The generated configuration
-applies the sysroot's baseline CPU through `-march`. A native toolchain
-using host system headers keeps the host policy.
+For native Linux builds using host glibc, omit `sysroot` and `target_triple`.
+For shared libc++ use `runtime_linkage = "shared"`. Cross builds and source
+runtime builds require a sysroot.
 
 ### Select a target platform
 
-A lock selects one Linux host compiler and one or more target configurations.
-For a single native target, omit `target` and `sysroot` to use the host
-glibc and development headers. For a cross build or a source runtime, supply
-the matching sysroot. The short form above defines one target named `single`.
+When one project targets several Linux platforms, declare each runtime
+and sysroot archive in `buck/toolchains/BUCK`. For example, add `:el8`
+and `:arm_runtime` for an AArch64 glibc build. Replace the single SDK
+registration above with the following call.
 
-To build for several platforms with the same compiler and runtime release,
-replace the top-level `target` and `sysroot` with named tables. Choose a
-`default` when there is more than one table. A target inherits the workspace
-`linkage`, which defaults to `static`. Target names also serve as modifier
-aliases. Use lowercase letters, digits, underscores and hyphens, start with
-a letter and avoid `default` and existing aliases.
-
-```toml
-[toolchain]
-compiler = "clang@23.1.8-1"
-runtime = "libcxx@23.1.8-2"
-default = "x86_64"
-
-[toolchain.targets.x86_64]
-triple = "x86_64-unknown-linux-gnu"
-sysroot = "el7@2026.12.1-1"
-
-[toolchain.targets.arm64]
-triple = "aarch64-unknown-linux-gnu"
-sysroot = "el8@2026.12.1-1"
-
-[toolchain.targets.arm_musl]
-triple = "aarch64-unknown-linux-musl"
-sysroot = "musl@2026.12.1-1"
-linkage = "shared"
+```python
+cpp_toolchains(standard = "23", distribution = ":clang", runtime_sources = ":source")
 ```
+
+Set `TARGETS` in [config/targets.bzl](../../starter/common/buck/rules_cpp_toolchain/config/targets.bzl).
+The first entry is the default. Labels resolve in `toolchains//`. Set
+`sysroot = None` for a native profile using host glibc. The optional
+`cpu` field adds `-march`. Linkage defaults to `"static"`.
+
+```python
+TARGETS = {
+    "x86_64": struct(
+        triple = "x86_64-unknown-linux-gnu",
+        sysroot = ":el7",
+        runtime = ":libcxx",
+        cpu = "x86-64",
+    ),
+    "arm64": struct(
+        triple = "aarch64-unknown-linux-gnu",
+        sysroot = ":el8",
+        runtime = ":arm_runtime",
+        linkage = "shared",
+    ),
+}
+```
+
+Each name selects the SDK, Prelude CPU and Linux OS constraints together.
+Keep a native GNU entry for C++ generators that execute during the build.
+The execution platform selects the host compiler. When adding a cell that
+users build directly, add `target:cell_name//...->//buck/config:default`
+to `[parser] target_platform_detector_spec` in `.buckconfig`.
 
 ```sh
-tine sync
 ./buck2 build //app:app -m arm64 -m release
 ./buck2 build '//app:app?x86_64' '//app:app?arm64'
-./buck2 build //app:app --target-platforms root//buck/config:sdk-arm_musl
+./buck2 build //app:app --target-platforms root//buck/config:sdk-arm64
 tine explain //app:app -m arm64 -m release --json
 ```
-
-Switching targets leaves the lock untouched. Each alias sets the SDK,
-Prelude CPU and OS constraints together. For example, `prelude//cpu:arm64`
-matches the same target Clang sees as `aarch64`. The execution platform
-continues to select the host compiler and build tools. Include a native
-GNU profile when the build also compiles C++ generators for the host.
-
-The starter routes `[parser] target_platform_detector_spec` through
-`//buck/config:default` and appends `$(config tine.sdk_platforms)` for cells
-created by `tine sync`. Keep the execution platform separate. When updating
-an existing workspace, refresh `buck/tine` with `tine update-rules`, copy
-the [starter's detector settings](../../starter/common/.buckconfig) for
-your cells and run `tine sync` to refresh the lock and generated settings.
 
 ### Audit a Linux artifact
 
-Install a version of [clangup](https://github.com/zhscn/clangup/blob/main/docs/toolchains.md#audit-linux-artifacts)
-with `clangup audit` on PATH. Select a target with one linked ELF default
-output. Use the same modifiers for inspection, build and audit.
+`tine audit` builds one configured ELF output and passes its path and
+configured target triple, when present, to `clangup audit` on `PATH`.
+A plain audit inspects ELF metadata. For a deployment check, provide
+the matching sysroot selector or a file containing its `sdk.abi` JSON
+object. The file form needs a configured triple and accepts `-` for stdin.
 
 ```sh
-tine explain //app:app -m arm64 -m release --json
-tine audit //app:app -m arm64 -m release --json
-tine audit //app:app -m arm64 -m release --diff ./previous/app
-tine audit //app:app -m arm64 -m release --rootfs ./image --library-dir /opt/app/lib
+tine audit //app:app -m release --json
+tine audit //app:app -m release --sysroot el7 --deny-absolute-rpath
+tine audit //app:app -m arm64 --abi-file sdk/arm64-abi.json
 ```
 
-`explain` reads the configured graph. Its JSON `inputs` array contains
-the ABI for each selected SDK archive that declares one. The sysroot
-entry records the C library, Linux UAPI, CPU and interpreter for deployment.
-
-`audit` asks Buck2 to materialize the configured output, then runs the
-local inspector. Tine passes the verified lock's sysroot ABI to clangup
-over stdin. The inspector does not need an installed SDK or an index
-refresh. A managed sysroot lacking ABI metadata requires an updated pin.
-With a host or manually configured SDK, the report lists requirements
-and checks the target architecture when a triple is available. No libc
-version limit applies in that case.
-
-The command returns status 1 for policy violations. `--json` preserves
-the `clangup.audit/v1` report on failure. Use `--diff` to reject higher
-symbol version requirements and `--deny-absolute-rpath` to reject absolute
-search paths. `--rootfs` checks shared library dependencies recursively.
-For a package whose search path uses `$ORIGIN`, run `clangup audit` directly
-on the executable inside the staged tree. A header version tells you which
-kernel interfaces the source can name. Exercise optional system calls and
-CPU-specific code on the deployment platform.
+Use `--diff previous.elf` to compare deployment requirements. Use
+`--rootfs staging` to resolve transitive dependencies in a deployment
+tree and repeat `--library-dir /opt/app/lib` for additional target paths.
+Exit status 1 reports findings. Exit status 2 indicates a command error.
 
 ### Use a local SDK
 
-For independently provisioned installations, omit `[toolchain]` and
-set `[rules_cppm] llvm_prefix` in `.buckconfig.local`. In
+For independently provisioned installations, set `[rules_cppm] llvm_prefix` in `.buckconfig.local`. In
 `buck/toolchains/BUCK`, supply `runtime_prefix` and optionally
 `target_triple`, `sysroot`, `runtime_sources` and `runtime_linkage`
 to `cpp_toolchains()`. Use versioned absolute paths or Buck2 labels for
@@ -230,7 +201,7 @@ absent. The unwinder stays uninstrumented so MSan can report errors.
 Instrument other dependencies that write to application memory as well.
 A prebuilt third-party library can still cause false positives.
 
-The [runtime rule](../../rules/toolchains/runtime.bzl) runs locally by default with
+The runtime rule (`rules_cpp_toolchain//toolchains:runtime.bzl`) runs locally by default with
 Bash, CMake, Ninja and Python. Extracting a compressed archive also
 requires tar and zstd. The rule uses the host Clang directly to avoid a
 dependency cycle through the application toolchain. Set `runtime_jobs`
@@ -241,8 +212,8 @@ a stable identifier for the host tools and worker image. All inputs must
 be Buck2 artifacts. The identifier is part of the action key. Change it when
 the environment changes. It permits cache uploads and worker execution
 on the selected platform. Configure the worker image and REAPI endpoint
-separately. Use `@cache` for local execution with shared results or
-`@remote` for worker execution.
+separately. Use `@buck/cache` for local execution with shared results or
+`@buck/remote` for worker execution.
 
 Buck2 selects the ordinary or MSan runtime before discarding application
 settings such as debug symbols, hardening and LTO from the runtime build.
@@ -265,11 +236,11 @@ The archive contains `bin/`, `lib/` and `include/` at its root. Install
 `tar` and `unzstd` on the execution host for this archive format.
 
 ```python
-load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
 
 http_archive(
     name = "llvm",
-    urls = ["https://dl.clangup.dev/releases/clang/23.1.8-1/targets/x86_64-unknown-linux-gnu/component.tar.zst"],
+    urls = ["https://example.org/toolchains/clang-linux-x86_64.tar.zst"],
     sha256 = "<artifact SHA-256 from the selected Clang release>",
     type = "tar.zst",
 )
@@ -298,10 +269,9 @@ driver name (for example, `clang++`).
 
 ## Add the rules to an existing workspace
 
-Copy [rules/](https://github.com/zhscn/rules_cppm/tree/main/rules/) to `buck/rules_cppm/` in the workspace. Register
-its cell and the toolchain cell in `.buckconfig`. Keep the bundled
-Prelude aliases and include both cells in the platform detector as in
-[the starter](../../starter/common/.buckconfig).
+Copy [the module rule cell](../../starter/common/buck/rules_cppm/) into
+`buck/rules_cppm/`. Merge its mapping into the existing `.buckconfig` and
+keep the project's Prelude aliases and toolchain cell.
 
 ```ini
 [cells]
@@ -332,7 +302,7 @@ The depfile processor and standard library modules also require
 registration or add it to the same toolchain cell.
 For `cxx_test` and `sh_test`, register the two Prelude
 test toolchains if the workspace does not already supply them. The Clang
-and GCC templates do this in [common.bzl](../../rules/toolchains/common.bzl).
+and GCC templates do this in `rules_cpp_toolchain//toolchains:common.bzl`.
 
 ```python
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
@@ -342,24 +312,25 @@ noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
 remote_test_execution_toolchain(name = "remote_test_execution", visibility = ["PUBLIC"])
 ```
 
-Associate a test with a module using `tests` on `cxx_module`.
-To adopt the starter's [module tests](modules.md#module-tests), copy
-`buck/testing/`, `vendor/mtest/` and `vendor/gtest/`. Include the `mtest`
-and `gtest` cell entries and target platform settings from
-[.buckconfig](../../starter/common/.buckconfig).
+To attach existing test targets, use `tests` on `cxx_module`. For the
+starter's [module tests](modules.md#module-tests), copy
+[`buck/testing.bzl`](../../starter/common/buck/testing.bzl) into the project
+and load `project_module` in the module's BUCK file. Copy the relevant
+cells under `vendor/` and their `[cells]` entries from the [starter](../../starter/common/.buckconfig).
+Inline tests use `mtest` and `//buck/config:compilation_mode[debug]`.
+Public API tests use `gtest`.
 
 ### Use the starter's build policy
 
-Copy `buck/config/`, `buck/toolchains/`, `buck/tine/`, `.buckconfig.d/compiler`
-and the root `PACKAGE` from a project created by `tine new demo`.
-Declare `tine = buck/tine` under `[cells]` alongside `rules_cppm` and
-`toolchains`. The starter loads Tine's [registration macro](../../rules/toolchains/defs.bzl).
-The same `[tine] compiler` setting controls the constraints, aliases and
-toolchains. Keep the Tine snapshot intact and edit the call in
+Map `rules_cpp_toolchain = buck/rules_cpp_toolchain` in `[cells]`.
+Copy `buck/rules_cpp_toolchain/`, `buck/config/`,
+`buck/toolchains/`, `.buckconfig.d/compiler` and the root `PACKAGE` from a
+project created by `tine new demo`. The same `[rules_cppm] compiler` setting
+controls constraints, aliases and toolchains. Edit the call in
 `buck/toolchains/BUCK` to customize flags or supply a toolchain archive.
 
 ```python
-load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
 
 cpp_toolchains()
 ```
@@ -367,16 +338,17 @@ cpp_toolchains()
 This registers `cxx`, `modules`, `genrule`, `python_bootstrap`, `test`,
 and `remote_test_execution`. Merge
 existing registrations so each label is defined once. If the workspace
-already has a configuration constructor, use the [project aliases](../../rules/config/defs.bzl)
+already has a configuration constructor, use the project aliases (`rules_cpp_toolchain//config:defs.bzl`)
 in that constructor. Customize [presets and flags](configuration.md)
 in the project directories.
 
 When a starter project is [used as a library](dependencies.md#import-a-library),
 Buck2 still evaluates its `PACKAGE`. The `cpp_config()` call registers
 presets and defaults only at the consuming
-workspace root. The library's `@tine` and `@rules_cppm` loads and toolchain
+workspace root. The library's `@rules_cpp_toolchain` and `@rules_cppm` loads and toolchain
 dependencies use the cells selected there. Keep the consumer's rule API
-compatible with all library BUCK files.
+compatible with all library BUCK files. The library's `project_module`
+only declares tests in its own workspace.
 
 ## Python bootstrap
 
@@ -387,7 +359,7 @@ installation, register it in `buck/toolchains/BUCK` and opt out of the default.
 
 ```python
 load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
-load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")
 
 cpp_toolchains(register_python = False)
 system_python_bootstrap_toolchain(
@@ -420,19 +392,13 @@ that `clang-scan-deps` comes from the same LLVM installation. For GCC,
 check the [module mapper](extensions.md#gcc-backend). To verify standard
 module support, build a target that imports `std` or `std.compat`.
 
-## Update the local rule cell
+## Update the rule cells
 
-Commit the launcher, configuration, root `PACKAGE`, rule cell and toolchain
-registration with the project. Check `buck/rules_cppm/VERSION` for the
-original tag and commit. Run `tine update-rules` to install the Tine CLI's
-embedded rules and the latest stable rules_cppm release. Choose a version
-with `tine update-rules --rules=v0.7.0`. Both directories must be clean
-and tracked by Git. Review the diff before committing. Keep project
-presets, tests and the launcher under project control and compare them
-to a fresh starter when upgrading the toolchain.
-Review the compiler choice in `.buckconfig.d/compiler` and the Tine snapshot in `buck/tine/`
-together with the [toolchain registrations](#use-an-existing-clang-toolchain).
-Run the project's builds and tests.
+Review the differences between the project's `buck/` directory and a fresh
+starter. Update the module and toolchain cells together with any changed
+registrations. Preserve project settings such as `config/targets.bzl`.
+To test a local checkout, map its `rules/` directory under the workspace
+in `[cells]`. Build and test the affected configurations before committing.
 
 When changing the [Buck2 release](https://github.com/meta/buck2/releases),
 update the archive size, SHA-256 and URL in the launcher together. Check
@@ -441,7 +407,6 @@ compatibility with the bundled Prelude using the
 
 ## Updating LLVM
 
-For a locked SDK, edit the selectors in `tine.toml` and run `tine sync`.
 For a [Buck2-managed installation](#let-buck2-supply-llvm), update the
 archive pin in the project. For local installations, use a separate
 versioned directory for each release.
@@ -470,7 +435,7 @@ Choosing an LLVM distribution does not enable remote execution.
 ### Remote execution and shared caching
 
 The starter uses Prelude's local platform by default. From the project
-root, add `@remote` to a build, run or test command to share a trusted
+root, add `@buck/remote` to a build, run or test command to share a trusted
 REAPI worker pool across worktrees. The flag file selects the project's
 limited hybrid executor and sets `--prefer-remote` for that invocation.
 Eligible actions, including compilation, archiving and linking, prefer
@@ -478,9 +443,9 @@ the worker. Local-only actions such as preparing editor response files
 can still run locally. Buck2 does not race both executors in this mode.
 
 ```sh
-./buck2 build @remote //app:app -m release
-./buck2 build @remote '//app:app[compilation-database]'
-./buck2 test @remote //math:math
+./buck2 build @buck/remote //app:app -m release
+./buck2 build @buck/remote '//app:app[compilation-database]'
+./buck2 test @buck/remote //math:math
 ./buck2 log what-ran
 ```
 
@@ -489,7 +454,7 @@ The test command builds the runner with the selected platform. The
 Check the `test.run` entry separately from build actions. Run `tine check`,
 `tine prepare`, `tine compdb` and `tine impact` as usual. Each command uses its own invocation.
 
-The [remote flag file](../../starter/common/remote) resolves
+The [remote flag file](../../starter/common/buck/remote) resolves
 `//buck/platforms:remote` from the workspace root. The platform detector
 also uses `//...`, so renaming the root cell preserves both settings.
 
@@ -527,8 +492,8 @@ properties = {"OSFamily": "linux"}
 ```
 
 Both platforms inherit host CPU and OS constraints. To update an existing
-starter, refresh `buck/tine/`, `buck/platforms/BUCK` and the root `cache`
-and `remote` flag files together.
+starter, review the `rules_cpp_toolchain` pin, `buck/platforms/BUCK` and
+the `buck/cache` and `buck/remote` flag files together.
 
 When enabling remote execution, supply compatible Python, system headers
 and runtimes on every worker. A [directory artifact](#let-buck2-supply-llvm)
@@ -537,11 +502,11 @@ same installation on every execution host.
 
 ### Cache local builds
 
-With the same endpoint settings, use the [cache flag file](../../starter/common/cache)
+With the same endpoint settings, use the [cache flag file](../../starter/common/buck/cache)
 to share build results across worktrees and independent projects.
 
 ```sh
-./buck2 build @cache //app:app -m debug -m asan
+./buck2 build @buck/cache //app:app -m debug -m asan
 ./buck2 log what-ran --format json
 ```
 
@@ -550,11 +515,11 @@ uploads. Execution stays local on a miss. No worker is required. The
 C and C++ compiler providers opt into uploads, including module scans,
 compilations and standard library BMIs. Per-target overrides still apply.
 [Archives and executable links](linking.md#cache-local-archives-and-executable-links)
-have separate upload controls. The [fmt module adapter](../../examples/ports/fmt/12.2.1/2/overlay/files/module/BUCK)
+have separate upload controls. The fmt module adapter
 enables archive uploads. Generators follow their own rules.
 
 A cached Clang PCM can refer to headers in the producer's working directory.
-Both `@cache` and `@remote` enable `-Xclang -fmodules-embed-all-files` so Clang
+Both `@buck/cache` and `@buck/remote` enable `-Xclang -fmodules-embed-all-files` so Clang
 can read these files after the original directory disappears. This increases
 PCM size. Custom platforms should arrange equivalent compiler flags.
 GCC uses the module mapper with the consuming action's artifact paths.
