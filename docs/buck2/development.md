@@ -92,9 +92,9 @@ with a native glibc SDK, run `Project.test_source_runtime` separately.
 
 ## Test the Linux SDK
 
-The [Linux SDK workflow](../../.github/workflows/sdk.yml) runs weekly and
-on manual dispatch. Update its clangup revision when adopting a new set
-of published components. The workflow builds the audit CLI from that
+Run the [Linux SDK workflow](../../.github/workflows/sdk.yml) manually after
+changing SDK support or adopting new components. For a new release, update
+the pinned clangup revision. The workflow builds the audit CLI from that
 revision and reads the same checkout's distribution plan. It checks
 the component manifests and archives against their release records and
 compares the SDK contracts with the plan.
