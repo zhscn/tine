@@ -20,6 +20,13 @@ class Runtime:
                 error="requires runtime_sources, target_triple and sysroot",
             )
 
+        self.replace(
+            "buck/toolchains/BUCK",
+            "cpp_toolchains()",
+            'cpp_toolchains(runtime_environment="ci-image")',
+        )
+        self.buck2("build", "//app:app", error="requires artifact inputs")
+
     @unittest.skipUnless(
         os.getenv("TINE_RUNTIME_SOURCES"), "needs the clangup Linux SDK"
     )
@@ -105,6 +112,26 @@ class Runtime:
         self.assert_program("//probe:shadow", 0, *msan)
         self.assert_program("//probe:app", 0, *msan, "-m", "release")
         self.assertNotIn("(llvm_runtime)", self.buck2("log", "what-ran"))
+
+        entries = self.read("//probe:app[compilation-database]", *msan)
+        args = self.arguments(entries[0])
+        self.assertIn("-g", args)
+        self.assertNotIn("-gline-tables-only", args)
+        self.assertNotIn("-fPIE", args)
+        self.write(
+            "buck/toolchains/BUCK",
+            f'''load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+cpp_toolchains(runtime_prefix="{seed}", runtime_linkage="shared")
+''',
+        )
+        exe = self.output("//probe:app")
+        needed = subprocess.check_output(["readelf", "-d", exe], text=True)
+        self.assertIn("libc++.so.1", needed)
+        subprocess.run(
+            [exe],
+            check=True,
+            env=dict(os.environ, LD_LIBRARY_PATH=str(seed / "lib" / triple)),
+        )
 
     def check_std_inputs(self, root, triple, flags, paths):
         clang = Path(self.prefix) / "bin/clang"

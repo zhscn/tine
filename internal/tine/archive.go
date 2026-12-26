@@ -149,7 +149,15 @@ func applyOverlay(tree, overlay string) error {
 		if err != nil {
 			return err
 		}
-		return writeFile(filepath.Join(tree, name), data)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(tree, name)
+		if err = writeFile(dest, data); err != nil {
+			return err
+		}
+		return os.Chmod(dest, info.Mode().Perm())
 	})
 }
 

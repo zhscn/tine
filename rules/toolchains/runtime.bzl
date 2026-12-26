@@ -59,8 +59,6 @@ def _build_impl(ctx):
     src = a.src or a.local_src
     if not src or not a.triple or not a.sysroot:
         fail("Building libc++ requires runtime_sources, target_triple and sysroot in cpp_toolchains()")
-    if not a.sysroot.startswith("/"):
-        fail("Expected an absolute sysroot")
     if a.seed and not a.triple.endswith("-linux-gnu"):
         fail("MSan requires a glibc sysroot")
     if a.jobs < 1:
@@ -72,8 +70,15 @@ def _build_impl(ctx):
         a.sysroot, out.as_output(), str(a.jobs),
     )
     if a.seed:
-        cmd.add("--msan", a.seed)
-    ctx.actions.run(cmd, category = "llvm_runtime", local_only = True)
+        cmd.add("--msan", a.seed, a.linkage)
+    # A worker image supplies CMake, Ninja and the other host programs.
+    ctx.actions.run(
+        cmd,
+        category = "llvm_runtime",
+        local_only = not a.environment,
+        allow_cache_upload = bool(a.environment),
+        env = {"TINE_RUNTIME_ENVIRONMENT": a.environment},
+    )
     return [DefaultInfo(default_output = out)]
 
 _build = rule(
@@ -84,25 +89,50 @@ _build = rule(
         "src": attrs.option(attrs.source(allow_directory = True), default = None),
         "local_src": attrs.option(attrs.string(), default = None),
         "triple": attrs.string(),
-        "sysroot": attrs.string(),
+        "sysroot": attrs.option(attrs.arg(), default = None),
+        "environment": attrs.string(),
+        "linkage": attrs.enum(["static", "shared"], default = "static"),
         "jobs": attrs.int(),
         "seed": attrs.option(attrs.arg(), default = None),
     },
 )
 
-def _paths(root, triple, sysroot):
+def native_triple():
+    return ("aarch64" if host_info().arch.is_aarch64 else "x86_64") + "-unknown-linux-gnu"
+
+def sdk_path(value):
+    if not value or value.startswith("/"):
+        return value
+    if not value.startswith(":") and "//" not in value:
+        fail("Expected an absolute path or a Buck2 label, got " + value)
+    return "$(location {})".format(value)
+
+def _paths(root, triple, sysroot, linkage):
     lib = root + "/lib/" + triple
     # rules_cppm queries the manifest with the compile flags, before linking.
-    driver = ["-B" + lib, "--gcc-toolchain=" + sysroot + "/usr"]
+    driver = ["-B" + lib]
+    if sysroot:
+        driver.append("--gcc-toolchain=" + sysroot + "/usr")
     includes = ["-nostdinc++", "-isystem" + root + "/include/" + triple + "/c++/v1", "-isystem" + root + "/include/c++/v1"]
-    link = ["-L" + lib, "-resource-dir=" + root + "/resource", "-static-libgcc", "-static-libstdc++"]
-    if triple.endswith("-musl"):
-        link.append("-static")
+    link = ["-L" + lib, "-resource-dir=" + root + "/resource"]
+    if linkage == "static":
+        link.extend(["-static-libgcc", "-static-libstdc++"])
+        if triple.endswith("-musl"):
+            link.append("-static")
+    else:
+        link.append("-Wl,-rpath-link," + lib)
     return struct(compile = driver + ["-isystem" + root + "/include"], cxx = includes, link = driver + link)
 
-def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs):
-    if prebuilt and (not prebuilt.startswith("/") or not triple or not sysroot.startswith("/")):
-        fail("runtime_prefix requires an absolute path, target_triple and sysroot")
+def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs, linkage, environment):
+    if linkage not in ["static", "shared"]:
+        fail("runtime_linkage must be static or shared")
+    if prebuilt and not sysroot and triple != native_triple():
+        fail("A cross runtime requires target_triple and sysroot")
+    if environment and (not distribution or not sysroot or not sources or
+                        any([path.startswith("/") for path in [sysroot, sources, prebuilt] if path])):
+        fail("runtime_environment requires artifact inputs for distribution, sysroot, runtime_sources and any runtime_prefix")
+    sysroot = sdk_path(sysroot)
+    prebuilt = sdk_path(prebuilt)
     config = get_root_cell_name() + "//buck/config:"
     # Select the MSan variant before dropping application-only constraints.
     _runtime_cfg(
@@ -119,15 +149,16 @@ def runtime_flags(prefix, distribution, triple, sysroot, prebuilt, sources, jobs
         src = None if local_src else sources,
         local_src = local_src,
         triple = triple,
-        sysroot = sysroot,
+        sysroot = sysroot or None,
+        environment = environment,
         jobs = jobs,
     )
     _build(name = "runtime_base", **args)
-    _build(name = "runtime_msan", seed = prebuilt or "$(location :runtime_base)", **args)
+    _build(name = "runtime_msan", linkage = linkage, seed = prebuilt or "$(location :runtime_base)", **args)
     _selected(name = "runtime", runtime = _select("sanitizer", {"memory": ":runtime_msan"}, ":runtime_base"))
 
-    built = _paths("$(location :runtime)", triple, sysroot)
-    default = _paths(prebuilt, triple, sysroot) if prebuilt else struct(compile = [], cxx = [], link = [])
+    built = _paths("$(location :runtime)", triple, sysroot, linkage)
+    default = _paths(prebuilt, triple, sysroot, linkage) if prebuilt else struct(compile = [], cxx = [], link = [])
 
     def choose(source, normal):
         return _select("sanitizer", {"memory": source}, _select("runtime", {"source": source}, normal))

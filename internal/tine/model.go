@@ -32,7 +32,9 @@ type request struct {
 
 type deps map[string]request
 type manifest struct {
-	Registry struct {
+	Overrides overrides
+	Toolchain *toolchain
+	Registry  struct {
 		URL string `toml:"url"`
 	} `toml:"registry"`
 	Dependencies deps `toml:"-"`
@@ -40,7 +42,9 @@ type manifest struct {
 
 func parseManifest(data []byte) (manifest, error) {
 	var raw struct {
-		Registry struct {
+		Overrides overrides  `toml:"overrides"`
+		Toolchain *toolchain `toml:"toolchain"`
+		Registry  struct {
 			URL string `toml:"url"`
 		} `toml:"registry"`
 		Dependencies map[string]any `toml:"dependencies"`
@@ -48,7 +52,13 @@ func parseManifest(data []byte) (manifest, error) {
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&raw); err != nil {
 		return manifest{}, fmt.Errorf("tine.toml: %w", err)
 	}
-	m := manifest{Registry: raw.Registry, Dependencies: deps{}}
+	if err := raw.Overrides.validate(); err != nil {
+		return manifest{}, err
+	}
+	if len(raw.Overrides) == 0 {
+		raw.Overrides = nil
+	}
+	m := manifest{Overrides: raw.Overrides, Toolchain: raw.Toolchain, Registry: raw.Registry, Dependencies: deps{}}
 	for name, v := range raw.Dependencies {
 		var r request
 		if version, ok := v.(string); ok {
@@ -100,9 +110,11 @@ type entry struct {
 }
 
 type lockfile struct {
-	Schema   int               `json:"schema"`
-	Manifest string            `json:"manifest_sha256"`
-	Packages map[string]*entry `json:"packages"`
+	Overrides overrides         `json:"overrides,omitempty"`
+	SDK       *sdkLock          `json:"toolchain,omitempty"`
+	Schema    int               `json:"schema"`
+	Manifest  string            `json:"manifest_sha256"`
+	Packages  map[string]*entry `json:"packages"`
 }
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -234,12 +246,15 @@ func (idx index) catalog() (catalog, error) {
 
 // Each (package, product) expands once. A second path may add products,
 // but all paths must agree on one version and adapter revision.
-func resolve(root deps, c catalog, prefer *lockfile) (*lockfile, error) {
-	l := &lockfile{Schema: schema, Manifest: digest(encoded(root)), Packages: map[string]*entry{}}
+func (o overrides) resolve(root deps, c catalog, prefer *lockfile) (*lockfile, error) {
+	l := &lockfile{Overrides: o, Schema: schema, Manifest: digest(encoded(root)), Packages: map[string]*entry{}}
 	paths := map[string]string{}
 	active := map[string]bool{}
 	var visit func(string, request, string) error
 	visit = func(name string, req request, from string) error {
+		if v := o[name].Version; v != "" {
+			req.Version = v
+		}
 		via := from + " -> " + name + "@" + req.Version
 		e := l.Packages[name]
 		if e == nil {
@@ -297,6 +312,11 @@ func resolve(root deps, c catalog, prefer *lockfile) (*lockfile, error) {
 	for _, n := range keys(root) {
 		if err := visit(n, root[n], "workspace"); err != nil {
 			return nil, err
+		}
+	}
+	for name := range o {
+		if l.Packages[name] == nil {
+			return nil, fmt.Errorf("override for unused package %s", name)
 		}
 	}
 	return l, nil

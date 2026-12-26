@@ -53,7 +53,8 @@ contents.
 
 The overlay is optional. Tine applies `patches/*.patch` in lexical order
 using `git apply --no-index -p1` from the stripped root. It then copies
-`files/` over that root. The builder generates the overlay digest.
+`files/` over that root. The builder preserves the executable bit on helper scripts and
+generates the overlay digest.
 Set `cell_path` to expose just one subdirectory of the resulting tree.
 For example, a rules repository can expose `rules/` to consumers that
 load `@rules_cppm//:defs.bzl`.
@@ -114,6 +115,23 @@ Buck2 resolves cell aliases in every `select()` branch while loading a
 package. The macro skips the whole declaration when the YAML dependency
 is absent. Keep `[tine.products]` under Tine's control.
 
+## Workspace overrides
+
+The workspace can select one version for every consumer of a package.
+For a local checkout, provide a project-relative path to a ready-to-use
+Buck2 cell. Either field can be used on its own.
+
+```toml
+[overrides]
+fmt = { version = "12.2.1", path = "vendor/fmt" }
+```
+
+Tine resolves product and dependency metadata from the registry at the
+selected version. A path replaces the prepared source and overlay, so the
+local tree must already supply the expected targets. The lock records the
+path. Git or the developer controls its contents. Check all consumers when
+overriding a version. Remove overrides that no longer refer to a dependency.
+
 ## Publishing
 
 The local registry builder writes three kinds of files.
@@ -145,7 +163,8 @@ which digests to trust.
 
 `tine.lock` is JSON with schema 1. `manifest_sha256` covers normalized
 dependency requests. Comments and the registry endpoint do not affect
-the digest. `packages` maps each package name to its release definition
+the digest. Tine separately checks the recorded `overrides` and
+[toolchain pins](buck2/workspace.md#using-clangup-on-linux). `packages` maps each package name to its release definition
 and sorted `selected` products. This includes the source URL and digest,
 adapter digest, extraction options and declared product dependencies.
 Tine replays these edges and checks the selection before using a matching
@@ -164,4 +183,6 @@ replacing them. `.buckconfig.d/tine` maps `fmt` to the stable directory
 `.tine/packages/fmt/src` and exposes product selections per package.
 The parent cell `tine_store` keeps inactive trees outside the root
 workspace's `//...` pattern. A sync skips unchanged trees and preserves
-unchanged config and lockfile timestamps.
+unchanged config and lockfile timestamps. After writing the cell map it
+removes generated trees for packages that left the graph. Keep local edits
+in a path override. The package store and the BXL bundle share `TINE_CACHE`.

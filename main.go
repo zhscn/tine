@@ -15,6 +15,7 @@ func cli() *cobra.Command {
 	root.CompletionOptions.DisableDefaultCmd = true
 	for _, spec := range []struct{ name, help string }{
 		{"init", "Create tine.toml and ignore generated files"},
+		{"remove", "Remove a direct dependency and sync"},
 		{"add", "Add an exact dependency and sync"},
 		{"lock", "Resolve the manifest without preparing cells"},
 		{"sync", "Restore Buck2 cells from the lock or resolve a changed manifest"},
@@ -27,7 +28,7 @@ func cli() *cobra.Command {
 			if check {
 				op = "check"
 			}
-			if op == "add" {
+			if op == "add" || op == "remove" {
 				opts.Add = args[0]
 			}
 			return tine.Run(op, opts)
@@ -37,6 +38,9 @@ func cli() *cobra.Command {
 			cmd.Flags().BoolVar(&opts.Offline, "offline", false, "use only cached and local files")
 		}
 		switch spec.name {
+		case "remove":
+			cmd.Use += " name"
+			cmd.Args = cobra.ExactArgs(1)
 		case "add":
 			cmd.Use += " name@version"
 			cmd.Args = cobra.ExactArgs(1)
@@ -50,7 +54,7 @@ func cli() *cobra.Command {
 	}
 	registry := &cobra.Command{Use: "registry", Short: "Maintain a static registry"}
 	registry.AddCommand(&cobra.Command{Use: "build PORTS OUTPUT", Short: "Pack overlays and publish a local snapshot", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error { return tine.BuildRegistry(args[0], args[1]) }})
-	root.AddCommand(registry, newProjectCommand(), newPrepareCommand(), newCompDBCommand(), newImpactCommand(), newModulesCommand(),
+	root.AddCommand(registry, newRulesCommand(), newProjectCommand(), newPrepareCommand(), newCompDBCommand(), newImpactCommand(), newModulesCommand(),
 		checkCommand("fmt", "Format configured C++ sources"), checkCommand("lint", "Lint configured C++ targets"), checkCommand("check", "Check formatting and lint, or verify syntax"))
 	return root
 }

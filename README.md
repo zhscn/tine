@@ -27,6 +27,9 @@ tine compdb //app:app
 `tine init` for dependencies. [Editor tools and checks](docs/buck2/tools.md)
 work directly in a trusted Buck2 workspace, even before `tine init`.
 
+On Linux, [pin a complete Clang SDK](docs/buck2/workspace.md#using-clangup-on-linux)
+in `tine.toml` and run `tine sync` to let Buck2 fetch each component on demand.
+
 Use [the project guide](docs/buck2/README.md) for targets, tests, linking
 and toolchain setup. Builds are local by default. With a trusted REAPI
 service configured, [`@cache`](docs/buck2/workspace.md#cache-local-builds)
@@ -89,6 +92,8 @@ fmt = "12.2.1"
 | --- | --- |
 | `tine init` | Create a manifest and add generated paths to `.gitignore`. |
 | `tine add name@version` | Add an exact dependency and sync. Use repeated `--product` options to replace the default selection. |
+| `tine remove name` | Remove a direct dependency and sync. Dependencies still needed by another package remain available. |
+| `tine update-rules` | Replace the two clean Git-tracked rule cells. Use `--rules` to pin rules_cppm. |
 | `tine lock` | Resolve and write the lockfile. Leaves prepared cells alone. |
 | `tine lock --check` | Check that the lock matches the manifest and its dependency graph is complete, using only local metadata. |
 | `tine sync` | Prepare the selected cells. Resolve a missing or stale lock, preserving compatible pins. |

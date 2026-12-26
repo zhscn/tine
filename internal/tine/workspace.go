@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/zhscn/tine/internal/cache"
 )
 
 const (
@@ -85,7 +87,7 @@ func addDependency(data []byte, opts Options) ([]byte, error) {
 	return []byte(result), nil
 }
 
-func readLock(root deps) (*lockfile, bool, error) {
+func readLock(root deps, o overrides) (*lockfile, bool, error) {
 	data, err := os.ReadFile(lockFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
@@ -108,33 +110,34 @@ func readLock(root deps) (*lockfile, bool, error) {
 			return nil, false, fmt.Errorf("tine.lock: %w", err)
 		}
 	}
-	if l.Manifest != digest(encoded(root)) {
+	if l.Manifest != digest(encoded(root)) || !reflect.DeepEqual(o, l.Overrides) {
 		return &l, false, nil
 	}
-	replay, err := resolve(root, nil, &l)
+	replay, err := o.resolve(root, nil, &l)
 	if err != nil {
 		return nil, false, fmt.Errorf("tine.lock: %w", err)
 	}
+	replay.SDK = l.SDK
 	if !reflect.DeepEqual(&l, replay) {
 		return nil, false, fmt.Errorf("tine.lock has inconsistent packages or product selections")
 	}
 	return &l, true, nil
 }
 
-func (s store) plan(root deps, update, locked bool) (*lockfile, error) {
-	var prev *lockfile
-	if !update {
-		old, fresh, err := readLock(root)
-		if err != nil {
-			return nil, err
-		}
-		if fresh {
-			return old, nil
-		}
-		if locked {
-			return nil, fmt.Errorf("missing or stale tine.lock, run tine lock")
-		}
-		prev = old
+func (s store) plan(root deps, o overrides, update, locked bool) (*lockfile, error) {
+	old, fresh, err := readLock(root, o)
+	if err != nil {
+		return nil, err
+	}
+	if fresh && !update {
+		return old, nil
+	}
+	if locked {
+		return nil, fmt.Errorf("missing or stale tine.lock, run tine lock")
+	}
+	prev := old
+	if update {
+		prev = nil
 	}
 	var c catalog
 	if len(root) > 0 {
@@ -147,7 +150,11 @@ func (s store) plan(root deps, update, locked bool) (*lockfile, error) {
 			return nil, err
 		}
 	}
-	return resolve(root, c, prev)
+	l, err := o.resolve(root, c, prev)
+	if err == nil && old != nil {
+		l.SDK = old.SDK
+	}
+	return l, err
 }
 
 func checkConfig(l *lockfile) error {
@@ -203,23 +210,37 @@ func packageDir(name string) string { return filepath.Join(".tine", "packages", 
 // each source stable even when a revision changes the archive digest.
 func needsStage(r release) (bool, error) {
 	dir := packageDir(r.Name)
-	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+	if st, err := os.Lstat(dir); os.IsNotExist(err) {
 		return true, nil
 	} else if err != nil {
 		return false, err
+	} else if !st.IsDir() {
+		return false, fmt.Errorf("unmanaged package directory %s", dir)
 	}
 	key, err := os.ReadFile(filepath.Join(dir, "key"))
 	if err != nil || !sha.Match(key) {
 		return false, fmt.Errorf("unmanaged package directory %s", dir)
 	}
-	st, err := os.Stat(filepath.Join(dir, "src"))
+	st, err := os.Lstat(filepath.Join(dir, "src"))
 	return string(key) != r.treeKey() || err != nil || !st.IsDir(), nil
 }
 
 // Complete all downloads and patches before replacing any active trees.
 func (s store) prepare(l *lockfile) error {
+	for _, path := range []string{".tine", ".tine/packages"} {
+		if st, err := os.Lstat(path); err == nil && !st.IsDir() {
+			return fmt.Errorf("refusing unmanaged directory %s", path)
+		}
+	}
 	var changed []string
 	for _, name := range keys(l.Packages) {
+		if path := l.Overrides[name].Path; path != "" {
+			st, err := os.Stat(path)
+			if err != nil || !st.IsDir() {
+				return fmt.Errorf("missing override directory %s", path)
+			}
+			continue
+		}
 		needed, err := needsStage(l.Packages[name].release)
 		if err != nil {
 			return err
@@ -271,13 +292,18 @@ func cellMap(l *lockfile) []byte {
 	// A parent cell keeps unselected packages out of //...
 	config.WriteString(marker + "\n[cells]\ntine_store = .tine\n")
 	for _, name := range keys(l.Packages) {
-		fmt.Fprintf(&config, "%s = %s/src\n", name, packageDir(name))
+		path := l.Overrides[name].Path
+		if path == "" {
+			path = filepath.Join(packageDir(name), "src")
+		}
+		fmt.Fprintf(&config, "%s = %s\n", name, path)
 	}
 	// Each adapter can query its own products before declaring optional labels.
 	config.WriteString("\n[tine.products]\n")
 	for _, name := range keys(l.Packages) {
 		fmt.Fprintf(&config, "%s = %s\n", name, strings.Join(l.Packages[name].Selected, ","))
 	}
+	l.SDK.config(&config)
 	return []byte(config.String())
 }
 
@@ -297,8 +323,12 @@ func Run(command string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if command == "add" {
-		data, err = addDependency(data, opts)
+	if command == "remove" || command == "add" {
+		if command == "remove" {
+			data, err = removeDependency(data, opts.Add)
+		} else {
+			data, err = addDependency(data, opts)
+		}
 		if err != nil {
 			return err
 		}
@@ -307,20 +337,23 @@ func Run(command string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	cache := os.Getenv("TINE_CACHE")
-	if cache == "" {
-		base, err := os.UserCacheDir()
-		if err != nil {
-			return err
-		}
-		cache = filepath.Join(base, "tine")
+	cache, err := cache.Dir()
+	if err != nil {
+		return err
 	}
 	registry := opts.Registry
 	if registry == "" {
 		registry = m.Registry.URL
 	}
 	s := store{registry: registry, cache: cache, offline: opts.Offline}
-	l, err := s.plan(m.Dependencies, command == "update", opts.Locked || command == "check")
+	l, err := s.plan(m.Dependencies, m.Overrides, command == "update", opts.Locked || command == "check")
+	if err != nil {
+		return err
+	}
+	if m.Toolchain != nil && (!remote(sdkURL()) || !validSourceURL(sdkURL()) || strings.ContainsAny(sdkURL(), " \r\n?#")) {
+		return fmt.Errorf("invalid TINE_SDK_URL")
+	}
+	l.SDK, err = s.sdk(m.Toolchain, l.SDK, opts.Locked || command == "check")
 	if err != nil {
 		return err
 	}
@@ -338,7 +371,7 @@ func Run(command string, opts Options) error {
 			return err
 		}
 	}
-	if command == "add" {
+	if command == "add" || command == "remove" {
 		if err = writeFile(manifestFile, data); err != nil {
 			return err
 		}
@@ -350,6 +383,9 @@ func Run(command string, opts Options) error {
 	}
 	if config != nil {
 		if err = writeFile(cellFile, config); err != nil {
+			return err
+		}
+		if err = prune(l); err != nil {
 			return err
 		}
 	}

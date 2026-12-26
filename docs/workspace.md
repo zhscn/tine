@@ -8,8 +8,8 @@ A library adapter should describe sources, dependencies and library-specific
 flags. Leave the runtime, hardening and sanitizer choices to the workspace.
 
 For [Linux runtime builds](buck2/workspace.md#using-clangup-on-linux),
-register the LLVM source package, target triple and sysroot in
-`cpp_toolchains()`. Use `-m build_runtime` to build the runtime or
+declare compiler, runtime and sysroot releases under `[toolchain]` in
+`tine.toml` and run `tine sync`. Use `-m build_runtime` to build the runtime or
 `-m msan` for MemorySanitizer.
 
 ## Connect the cells

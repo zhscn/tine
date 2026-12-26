@@ -1,5 +1,6 @@
 name: Tine Buck2 templates
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -29,7 +30,7 @@ jobs:
   integration:
     needs: rules
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -64,6 +65,8 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
+      - name: Check the CLI and registry
+        run: go test ./...
       - name: Exercise the project starter and BXL tools
         run: go test -tags integration ./... -count=1
       - name: Verify remote execution and cache reuse
@@ -77,6 +80,17 @@ jobs:
           python3 tests/integration/remote.py
       - name: Build and test standalone consumers
         run: python3 tests/integration/ci.py
+      - name: Check managed SDKs, MSan and runtime cache reuse
+        run: |
+          status=$(curl -sS --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' https://dl.clangup.dev/releases/libcxx/23.1.8-1/release.json)
+          if [[ $status == 404 && $GITHUB_EVENT_NAME != workflow_dispatch ]]; then
+            echo "::warning::Split libcxx release is pending. Run this workflow manually after publication."
+            exit 0
+          fi
+          test "$status" = 200
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zstd qemu-user
+          python3 tests/integration/sdk.py
   gcc:
     needs: rules
     runs-on: ubuntu-24.04

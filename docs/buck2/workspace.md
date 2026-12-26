@@ -66,56 +66,55 @@ own named modules work with the SDK headers alone.
 
 ### Using clangup on Linux
 
-Use the [clangup components](https://github.com/zhscn/clangup/blob/main/docs/toolchains.md)
-to pin the host compiler, target libc and C++ runtime independently.
-For example, for x86-64 Linux with the EL7 sysroot, add the following
-settings to the workspace's `.buckconfig.local`. Keep the upstream LLVM
-version the same for the compiler and libcxx. Use versioned paths and
-install updates in new directories because Buck2 tracks absolute local
-paths by name.
+In a Clang starter on x86-64 or AArch64 Linux, put exact
+[clangup releases](https://github.com/zhscn/clangup/blob/main/docs/toolchains.md)
+in `tine.toml`. Keep the starter's `cpp_toolchains()` registration. For example,
+this configuration targets x86-64 Linux with the EL7 glibc baseline.
 
-```sh
-target=x86_64-unknown-linux-gnu
-cat >>.buckconfig.local <<SETTINGS
-[rules_cppm]
-llvm_prefix = $(clangup ensure clang@23.1.8-1)
-
-[sdk]
-sysroot = $(clangup ensure el7 --target "$target")
-runtime = $(clangup ensure libcxx@23.1.8-1 --target "$target")
-sources = $(clangup ensure libcxx@23.1.8-1 --target source)
-SETTINGS
+```toml
+[toolchain]
+compiler = "clang@23.1.8-1"
+runtime = "libcxx@23.1.8-1"
+target = "x86_64-unknown-linux-gnu"
+sysroot = "el7@2.17.0-1"
+linkage = "static"
 ```
 
-Register the target once in `buck/toolchains/BUCK`. Omit the `sources`
-setting for projects that only use the prebuilt runtime.
+Run `tine sync` and commit the manifest and `tine.lock`. In a fresh checkout,
+run `tine sync --locked`. Tine records the release, triple and SHA-256 of
+each manifest and archive. The generated `[tine.sdk]` section in
+`.buckconfig.d/tine` supplies URLs and digests to Prelude's `http_archive`.
+Buck2 fetches archives on demand. `--offline` applies to Tine's metadata
+and package preparation. Buck2 needs its own local inputs for an offline
+build. Set `TINE_SDK_URL` to a trusted HTTP(S) mirror of the release tree
+before sync to use a different origin.
 
-```python
-load("@tine//toolchains:defs.bzl", "cpp_toolchains")
+A lock describes one Linux host and one target. Omit `target` and
+`sysroot` to use the host glibc and development headers. To cross-compile
+or build the runtime from source, specify a matching sysroot. Use `el7`
+on x86-64 GNU, `el8` on AArch64 GNU or `musl` for either musl target.
+The compiler and runtime require the same upstream LLVM version. When
+a sysroot is present Tine also pins the runtime's `source` package.
+Treat it as executable build code.
 
-cpp_toolchains(
-    target_triple = "x86_64-unknown-linux-gnu",
-    sysroot = read_root_config("sdk", "sysroot"),
-    runtime_prefix = read_root_config("sdk", "runtime"),
-    runtime_sources = read_root_config("sdk", "sources"),
-    runtime_jobs = 4,
-)
-```
-
-For a tracked source input, set `runtime_sources` to a project file
-such as `"source.tar.zst"` or a target such as `":sources"` that produces
-the archive or its extracted directory. For example, use Prelude's
-`http_archive` with the SHA-256 from the libcxx release entry for
-`targets/source/component.tar.zst`. Buck2 fetches the source target
-when the selected runtime needs it. The package contains an executable
-build script, so pin it to a trusted release.
+For independently provisioned installations, omit `[toolchain]` and
+set `[rules_cppm] llvm_prefix` in `.buckconfig.local`. In
+`buck/toolchains/BUCK`, supply `runtime_prefix` and optionally
+`target_triple`, `sysroot`, `runtime_sources` and `runtime_linkage`
+to `cpp_toolchains()`. Use versioned absolute paths or Buck2 labels for
+the runtime and sysroot directories. A source input can also be a tracked
+archive such as `"source.tar.zst"`. Use `distribution` for a compiler
+directory supplied by a Buck2 target.
 
 ### Build a runtime on demand
 
 The Linux Clang toolchain uses the following choices across Prelude C++,
 named modules and standard library imports. The split runtime uses LLD,
-compiler-rt and libunwind. It links the C++ runtime statically. A musl
-target also links libc statically.
+compiler-rt and libunwind. The default static linkage embeds the C++
+runtime and, on musl, libc. With `linkage = "shared"`, deploy the matching
+libraries from `lib/<target>` and set the loader search path. Shared musl
+programs need the musl loader. This choice is independent of the Buck2
+link style for project libraries.
 
 | Command | Runtime |
 | --- | --- |
@@ -130,11 +129,19 @@ absent. The unwinder stays uninstrumented so MSan can report errors.
 Instrument other dependencies that write to application memory as well.
 A prebuilt third-party library can still cause false positives.
 
-The [runtime rule](../../rules/toolchains/runtime.bzl) runs locally with
+The [runtime rule](../../rules/toolchains/runtime.bzl) runs locally by default with
 Bash, CMake, Ninja and Python. Extracting a compressed archive also
 requires tar and zstd. The rule uses the host Clang directly to avoid a
 dependency cycle through the application toolchain. Set `runtime_jobs`
 to bound parallelism within Ninja. The default is four jobs.
+
+To share runtime builds, give `cpp_toolchains(runtime_environment = "linux-image-v1")`
+a stable identifier for the host tools and worker image. All inputs must
+be Buck2 artifacts. The identifier is part of the action key. Change it when
+the environment changes. It permits cache uploads and worker execution
+on the selected platform. Configure the worker image and REAPI endpoint
+separately. Use `@cache` for local execution with shared results or
+`@remote` for worker execution.
 
 Buck2 selects the ordinary or MSan runtime before discarding application
 settings such as debug symbols, hardening and LTO from the runtime build.
@@ -313,12 +320,12 @@ module support, build a target that imports `std` or `std.compat`.
 
 Commit the launcher, configuration, root `PACKAGE`, rule cell and toolchain
 registration with the project. Check `buck/rules_cppm/VERSION` for the
-original tag and commit. To update the rules, generate a temporary
-project with `tine new demo --rules=<tag>` outside the workspace. Review
-any local edits and replace `buck/rules_cppm/` with the generated cell,
-including `VERSION`. Keep project configuration, toolchains and test
-policy separate. To update those as well, compare the launcher, root
-`PACKAGE` and the rest of `buck/` against the new project.
+original tag and commit. Run `tine update-rules` to install the Tine CLI's
+embedded rules and the latest stable rules_cppm release. Choose a version
+with `tine update-rules --rules=v0.7.0`. Both directories must be clean
+and tracked by Git. Review the diff before committing. Keep project
+presets, tests and the launcher under project control and compare them
+to a fresh starter when upgrading the toolchain.
 Review the compiler choice in `.buckconfig.d/compiler` and the Tine snapshot in `buck/tine/`
 together with the [toolchain registrations](#use-an-existing-clang-toolchain).
 Run the project's builds and tests.
@@ -330,6 +337,7 @@ compatibility with the bundled Prelude using the
 
 ## Updating LLVM
 
+For a locked SDK, edit the selectors in `tine.toml` and run `tine sync`.
 For a [Buck2-managed installation](#let-buck2-supply-llvm), update the
 archive pin in the project. For local installations, use a separate
 versioned directory for each release.

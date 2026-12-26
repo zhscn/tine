@@ -34,23 +34,23 @@ func TestProductDiamond(t *testing.T) {
 	c, err := idx.catalog()
 	must(t, err)
 	root := deps{"a": {Version: "1"}}
-	first, err := resolve(root, c, nil)
+	first, err := overrides(nil).resolve(root, c, nil)
 	must(t, err)
 	if len(first.Packages) != 2 || first.Packages["yaml"] != nil {
 		t.Fatal("unused product selected")
 	}
 	root["b"] = request{Version: "1"}
-	both, err := resolve(root, c, first)
+	both, err := overrides(nil).resolve(root, c, first)
 	must(t, err)
 	if len(both.Packages) != 4 || !slices.Equal(both.Packages["formats"].Selected, []string{"json", "yaml"}) {
 		t.Fatal("diamond did not merge")
 	}
 	b.Products["b"] = product{Dependencies: deps{"formats": {Version: "2"}}}
-	_, err = resolve(root, c, nil)
+	_, err = overrides(nil).resolve(root, c, nil)
 	wantErr(t, err, "a@1:a -> formats@1")
 	wantErr(t, err, "b@1:b -> formats@2")
 	b.Products["b"] = product{Dependencies: deps{"b": {Version: "1"}}}
-	_, err = resolve(root, c, nil)
+	_, err = overrides(nil).resolve(root, c, nil)
 	wantErr(t, err, "cycle")
 }
 

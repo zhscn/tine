@@ -194,3 +194,37 @@ func gitRun(t *testing.T, root string, args ...string) {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 }
+
+func TestRuleCellUpdate(t *testing.T) {
+	repo := initGitRepo(t)
+	t.Chdir(repo)
+	for _, cell := range []string{"buck/rules_cppm", "buck/tine"} {
+		for _, prefix := range []string{"", "stage/new"} {
+			dir := filepath.Join(prefix, cell)
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "file"), []byte("cell "+prefix), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gitRun(t, repo, "add", "buck")
+	gitRun(t, repo, "commit", "-qm", "vendor")
+	if err := os.WriteFile("buck/tine/file", []byte("edited"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceRules("stage/new", "stage"); err == nil {
+		t.Fatal("overwrote local changes")
+	}
+	gitRun(t, repo, "restore", "buck/tine/file")
+	if err := replaceRules("stage/new", "stage"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tine", "rules_cppm"} {
+		data, err := os.ReadFile("buck/" + name + "/file")
+		if err != nil || string(data) != "cell stage/new" {
+			t.Fatal(err, string(data))
+		}
+	}
+}

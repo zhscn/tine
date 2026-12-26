@@ -7,7 +7,7 @@ from integration import Project
 names = {
     name
     for name in unittest.defaultTestLoader.getTestCaseNames(Project)
-    if not name.startswith("test_gcc")
+    if not name.startswith("test_gcc") and name != "test_source_runtime"
 }
 required = {
     "test_starter",

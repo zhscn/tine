@@ -15,7 +15,10 @@ policy. Build with the project's `./buck2` from the workspace root.
 Check `tine.toml` and `tine.lock` first. Select a trusted registry using
 `--registry`, `TINE_REGISTRY` or `[registry].url`. Use `tine sync --locked`
 on a fresh checkout, `tine add fmt@12.2.1 --product module` for a new
-dependency or `tine sync` after manifest edits. Keep `.tine/` and
+dependency, `tine remove fmt` to drop a direct dependency, or `tine sync`
+after manifest edits. Use root `[overrides]` for an exact version or a
+project-relative cell. Use `tine update-rules` for clean Git-tracked
+rule cells and review the changes separately from project presets. Keep `.tine/` and
 `.buckconfig.d/tine` generated. Reference the adapter's actual target,
 such as `fmt//module:fmt`. Check [the registry format](../../../docs/registry.md)
 before editing ports. Preserve published revisions.
@@ -28,8 +31,12 @@ or `gcc_prefix` in `.buckconfig.local`. Register tools in
 across builds and checks. Keep ABI-affecting defaults in the toolchain.
 
 For [a split Linux Clang runtime](../../../docs/buck2/workspace.md#using-clangup-on-linux),
-register `target_triple`, `sysroot`, `runtime_prefix` and `runtime_sources`
-in `cpp_toolchains()`. Use `-m build_runtime` to build the complete runtime.
+pin exact compiler and runtime releases in `[toolchain]` in `tine.toml`.
+Use a matching target and sysroot for cross-compilation or source builds.
+Run `tine sync` and commit the lock. The default linkage is static.
+Choose shared linkage when deploying the corresponding DSOs.
+Set `runtime_environment` in `cpp_toolchains()` only for tracked inputs
+and a known host tool environment shared with the worker. Use `-m build_runtime` to build the complete runtime.
 On glibc Linux, `-m msan` selects instrumented libc++ automatically.
 Check the `cpp_std` action's `-B` search path when debugging imports.
 

@@ -11,11 +11,15 @@ import (
 func TestLocalToolBundle(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("TINE_CACHE", filepath.Join(cache, "private"))
 	t.Setenv("HOME", cache)
 	t.Setenv("GIT_DIR", filepath.Join(cache, "unrelated.git"))
 	config, err := cellConfig("cells")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.HasPrefix(config, filepath.Join(cache, "private", "bxl")+string(os.PathSeparator)) {
+		t.Fatal(config)
 	}
 	raw, err := os.ReadFile(config)
 	if err != nil {

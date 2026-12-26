@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/zhscn/tine/internal/cache"
 )
 
 //go:embed bxl/*.bxl bxl/*.bzl bxl/BUCK bxl/checks.py
@@ -74,11 +76,11 @@ func cellConfig(section string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cache, err := os.UserCacheDir()
+	base, err := cache.Dir()
 	if err != nil {
 		return "", err
 	}
-	parent := filepath.Join(cache, "tine", "bxl")
+	parent := filepath.Join(base, "bxl")
 	if strings.ContainsAny(parent, "\r\n") {
 		return "", fmt.Errorf("invalid cache path %q", parent)
 	}

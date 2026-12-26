@@ -4,7 +4,7 @@ load("@prelude//cxx:cxx_toolchain_types.bzl", "LinkerType")
 load("@prelude//toolchains:cxx.bzl", "CxxToolsInfo", "cxx_tools_info_toolchain", "system_cxx_toolchain")
 load(":common.bzl", "configured_toolchain", "project_flags", "shared_cache", _select = "config_value")
 load("@rules_cppm//:toolchain.bzl", "module_toolchain", "toolchain_root")
-load(":runtime.bzl", "runtime_flags")
+load(":runtime.bzl", "native_triple", "runtime_flags", "sdk_path")
 
 def _llvm_tools_impl(ctx):
     root = toolchain_root(None, ctx.attrs.distribution)
@@ -42,6 +42,8 @@ def clang_toolchains(
         runtime_prefix = None,
         runtime_sources = None,
         runtime_jobs = 4,
+        runtime_linkage = "static",
+        runtime_environment = "",
         link_style = "static",
         runtime_dependency_handling = "symlink",
         distribution = None,
@@ -74,7 +76,9 @@ def clang_toolchains(
             "ranlib": llvm + "llvm-ranlib",
             "nm": llvm + "llvm-nm",
         }
-    target = (["--target=" + target_triple] if target_triple else []) + (["--sysroot=" + sysroot] if sysroot else [])
+    if runtime_prefix and not target_triple and not sysroot:
+        target_triple = native_triple()
+    target = (["--target=" + target_triple] if target_triple else []) + (["--sysroot=" + sdk_path(sysroot)] if sysroot else [])
     runtime = _select("stdlib", {"libc++": ["-stdlib=libc++"], "libstdc++": ["-stdlib=libstdc++"]})
     common = target + flags.driver + _select("lto", {
         "thin": ["-flto=thin"],
@@ -86,10 +90,10 @@ def clang_toolchains(
             fail("Split LLVM runtimes require Linux")
         sdk = struct(compile = [], cxx = [], link = [])
     else:
-        sdk = runtime_flags(prefix, distribution, target_triple, sysroot, runtime_prefix, runtime_sources, runtime_jobs)
+        sdk = runtime_flags(prefix, distribution, target_triple, sysroot, runtime_prefix, runtime_sources, runtime_jobs, runtime_linkage, runtime_environment)
         common = common + _select("sanitizer", {"memory": ["-fsanitize=memory"]})
         compile_flags = _select("sanitizer", {
-            "memory": ["-fsanitize-memory-track-origins=2", "-gline-tables-only", "-fPIE"],
+            "memory": ["-fsanitize-memory-track-origins=2"],
         }) + compile_flags
     compile = common + flags.compile + sdk.compile
     if gc_sections:

@@ -88,6 +88,19 @@ func newBuckProject(dir, version string, gcc bool, stderr io.Writer) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	return withRules(version, stderr, func(tmp, tag, commit string) error {
+		if err := createProject(dest, tmp, tag+"\n"+commit+"\n", gcc); err != nil {
+			return err
+		}
+		if err := exec.Command("git", "init", "-q", dest).Run(); err != nil {
+			fmt.Fprintln(stderr, "tine: warning: git init failed:", err)
+		}
+		fmt.Fprintf(stderr, "tine: created %s with rules_cppm %s\n  cd %q\n  ./buck2 test //math:math\n  ./buck2 run //app:app -m release\n", dir, tag, dir)
+		return nil
+	})
+}
+
+func withRules(version string, stderr io.Writer, use func(string, string, string) error) error {
 	tag, commit, err := resolveRulesTag(version)
 	if err != nil {
 		return err
@@ -109,14 +122,7 @@ func newBuckProject(dir, version string, gcc bool, stderr io.Writer) error {
 	if strings.TrimSpace(string(head)) != commit {
 		return fmt.Errorf("rules_cppm %s changed during checkout", tag)
 	}
-	if err := createProject(dest, tmp, tag+"\n"+commit+"\n", gcc); err != nil {
-		return err
-	}
-	if err := exec.Command("git", "init", "-q", dest).Run(); err != nil {
-		fmt.Fprintln(stderr, "tine: warning: git init failed:", err)
-	}
-	fmt.Fprintf(stderr, "tine: created %s with rules_cppm %s\n  cd %q\n  ./buck2 test //math:math\n  ./buck2 run //app:app -m release\n", dir, tag, dir)
-	return nil
+	return use(tmp, tag, commit)
 }
 
 // Stage beside the destination so an incomplete project never becomes visible.

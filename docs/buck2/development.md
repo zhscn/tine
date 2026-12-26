@@ -69,6 +69,14 @@ cd tests/integration
 python3 ci.py
 ```
 
+Run `python3 sdk.py` from `tests/integration/` on x86-64 Linux with
+`tine`, `nativelink`, `qemu-aarch64`, CMake, Ninja and zstd on `PATH` to test
+SDK locking, static and shared links for all four Linux targets,
+cross-workspace cache reuse, worker execution and MSan against a release.
+Set `TINE_SDK_URL` for a staging mirror. The [SDK suite](../../tests/integration/sdk.py)
+owns the runtime source build. The ordinary compiler matrix can run
+independently of published split SDKs.
+
 [The local CI suite](../../tests/integration/ci.py) fails on skips. It creates disposable
 consumers of the rule cell and uses `BUCK2` and `LLVM_PREFIX` from
 the environment. [Integration cases](../../tests/integration/cases/) are grouped by

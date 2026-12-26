@@ -215,3 +215,38 @@ func TestLockOnlyAndCollision(t *testing.T) {
 	must(t, writeFile(cellFile, []byte("# mine")))
 	wantErr(t, Run("sync", Options{}), "unmanaged")
 }
+
+func TestRemoveAndOverride(t *testing.T) {
+	workspace(t)
+	r := port(t, 1, "echo 1")
+	file := filepath.Join("ports", r.id(), "overlay/files/helper")
+	must(t, os.WriteFile(file, []byte("echo ok"), 0755))
+	must(t, BuildRegistry("ports", "registry"))
+	opts := Options{Registry: "registry", Add: "foo@1"}
+	must(t, Run("add", opts))
+	st, err := os.Stat(fooCell(t) + "/helper")
+	must(t, err)
+	if st.Mode().Perm() != 0755 {
+		t.Fatal(st.Mode())
+	}
+	must(t, os.Mkdir("local", 0755))
+	origin := read(t, manifestFile)
+	must(t, writeFile(manifestFile, []byte(origin+"\n[overrides]\nfoo = {path='local'}\n")))
+	wantErr(t, Run("sync", Options{Locked: true}), "stale")
+	must(t, Run("sync", opts))
+	if fooCell(t) != "local" {
+		t.Fatal("override missing")
+	}
+	must(t, writeFile(manifestFile, []byte(origin)))
+	must(t, Run("sync", opts))
+	must(t, os.Mkdir(".tine/packages/manual", 0755))
+	must(t, Run("remove", Options{Add: "foo"}))
+	if _, err = os.Stat(packageDir("foo")); !os.IsNotExist(err) {
+		t.Fatal("stale tree")
+	}
+	for _, dir := range []string{"local", ".tine/packages/manual"} {
+		_, err = os.Stat(dir)
+		must(t, err)
+	}
+	must(t, Run("check", Options{}))
+}

@@ -28,7 +28,7 @@ func overlayPath(name string) bool {
 	return strings.HasPrefix(name, "files/") || (strings.HasPrefix(name, "patches/") && strings.Count(name, "/") == 1 && strings.HasSuffix(name, ".patch"))
 }
 
-// Sorted names, fixed modes and zero timestamps make adapter revisions
+// Sorted names, normalized modes and zero timestamps make adapter revisions
 // independent of the checkout location, owner and modification times.
 func packOverlay(dir string) ([]byte, error) {
 	var buf bytes.Buffer
@@ -47,7 +47,17 @@ func packOverlay(dir string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		if err = tw.WriteHeader(&tar.Header{Name: path, Mode: 0644, Size: int64(len(data))}); err != nil {
+		mode := int64(0644)
+		if strings.HasPrefix(path, "files/") {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if info.Mode()&0111 != 0 {
+				mode = 0755
+			}
+		}
+		if err = tw.WriteHeader(&tar.Header{Name: path, Mode: mode, Size: int64(len(data))}); err != nil {
 			return err
 		}
 		_, err = tw.Write(data)
