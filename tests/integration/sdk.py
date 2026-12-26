@@ -17,7 +17,7 @@ class SDK(remote.Remote):
     def configure(self, archives, **options):
         root = self.work / "buck/toolchains"
         lines = ['load("@rules_cpp_toolchain//toolchains:defs.bzl", "cpp_toolchains")']
-        for name in ["clang", "source", *archives]:
+        for name in dict.fromkeys(["clang", "source", *archives]):
             archive = name + ".tar.zst"
             shutil.copyfile(ARCHIVES / archive, root / archive)
             lines.append(f'extract_archive(name="{name}", src="{archive}")')
@@ -44,6 +44,12 @@ class SDK(remote.Remote):
             preprocessor_flags = select({
                 "prelude//cpu:arm64": ["-DEXPECT_ARM=1"],
                 "prelude//cpu:x86_64": ["-DEXPECT_ARM=0"],
+            }) + select({
+                "root//buck/config:sdk[x86_64]": ["-DEXPECT_GLIBC_MINOR=17"],
+                "root//buck/config:sdk[x86_64_shared]": ["-DEXPECT_GLIBC_MINOR=17"],
+                "root//buck/config:sdk[x86_el8]": ["-DEXPECT_GLIBC_MINOR=28"],
+                "root//buck/config:sdk[x86_el8_shared]": ["-DEXPECT_GLIBC_MINOR=28"],
+                "DEFAULT": [],
             }),""",
         )
         self.replace(
@@ -53,7 +59,22 @@ class SDK(remote.Remote):
             #if EXPECT_ARM != defined(__aarch64__)
             #error Buck2 and Clang selected different CPUs
             #endif
+            #ifdef EXPECT_GLIBC_MINOR
+            #include <gnu/libc-version.h>
+            #include <features.h>
+            static_assert(__GLIBC__ == 2 && __GLIBC_MINOR__ == EXPECT_GLIBC_MINOR);
+            #endif
             int main()""",
+        )
+        self.replace(
+            "app/main.cc",
+            "return square(4)",
+            """
+            #ifdef EXPECT_GLIBC_MINOR
+            if (std::string_view(gnu_get_libc_version()) !=
+                "2." + std::to_string(EXPECT_GLIBC_MINOR)) return 2;
+            #endif
+            return square(4)""",
         )
         profiles = {}
         targets = {}
@@ -61,6 +82,7 @@ class SDK(remote.Remote):
         for name, triple, root in (
             ("arm64", "aarch64-unknown-linux-gnu", "el8"),
             ("x86_64", "x86_64-unknown-linux-gnu", "el7"),
+            ("x86_el8", "x86_64-unknown-linux-gnu", "el8"),
             ("arm_musl", "aarch64-unknown-linux-musl", "musl"),
             ("x86_musl", "x86_64-unknown-linux-musl", "musl"),
         ):
@@ -127,7 +149,7 @@ class SDK(remote.Remote):
         initial = self.output("//app:app")
         self.run_target(initial, *profiles["arm64"][:2])
         for key, (triple, mode, abi) in profiles.items():
-            with self.subTest(target=triple, linkage=mode):
+            with self.subTest(profile=key, target=triple, linkage=mode):
                 exe = self.output("//app:app", "-m", key)
                 self.run_target(exe, triple, mode, "-m", key)
                 report = json.loads(
@@ -177,14 +199,16 @@ class SDK(remote.Remote):
                 ["qemu-aarch64", "-L", sysroot, "-E", f"LD_LIBRARY_PATH={paths}", exe],
                 check=True,
             )
-        elif musl and mode == "shared":
+        elif not musl:
+            loader = sysroot / "lib64/ld-linux-x86-64.so.2"
+            paths = f"{lib}:{sysroot}/lib64:{sysroot}/usr/lib64"
+            subprocess.run([loader, "--library-path", paths, exe], check=True)
+        elif mode == "shared":
             subprocess.run(
                 [sysroot / "usr/lib/libc.so", "--library-path", lib, exe], check=True
             )
         else:
-            subprocess.run(
-                [exe], env=dict(os.environ, LD_LIBRARY_PATH=str(lib)), check=True
-            )
+            subprocess.run([exe], check=True)
 
     def test_runtime_cache(self):
         self.start_worker()

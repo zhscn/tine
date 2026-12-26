@@ -5,6 +5,35 @@ from workspace import APP, ASAN, NET, RELEASE
 
 
 class Modules:
+    def test_multi_module_library(self):
+        self.write(
+            "bundle/BUCK",
+            """
+            load("@rules_cppm//:defs.bzl", "cxx_module", "cxx_module_binary")
+            cxx_module(name="net", modules=["wire", "wire.http"],
+                       srcs=["wire.cppm", "http.cppm"])
+            cxx_module_binary(name="client", srcs=["main.cc"], deps=[":net"])
+            """,
+        )
+        self.write(
+            "bundle/wire.cppm", "export module wire;\nexport int port() { return 80; }"
+        )
+        self.write(
+            "bundle/http.cppm",
+            "export module wire.http;\nimport wire;\nexport int http() { return port(); }",
+        )
+        self.write(
+            "bundle/main.cc", "import wire.http;\nint main() { return http() != 80; }"
+        )
+        client = "//bundle:client"
+        self.buck2("run", client)
+        self.buck2("build", "//bundle:net[check]")
+        self.assertEqual(
+            {Path(entry["file"]).name for entry in self.compdb(client)},
+            {"wire.cppm", "http.cppm", "main.cc"},
+        )
+        subprocess.run(["tine", "modules", "check", client], cwd=self.work, check=True)
+
     def test_example(self):
         entries = self.compdb(APP)
         self.assertEqual(len(entries), 4)

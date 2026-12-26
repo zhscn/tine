@@ -23,6 +23,8 @@ fresh starter. Replace example labels with the project's own targets.
 
 - Use the checked-in `buck/rules_cppm` for named modules and Prelude rules
   for ordinary C and C++. The `buck/rules_cpp_toolchain` cell configures both.
+  The starter pins rules_cppm v0.8.0. Use `modules = ["net", "net.http"]`
+  for primary names sharing a library. Keep partitions with their primary.
   Set `[rules_cppm] compiler` in `.buckconfig.d/compiler`. Keep versioned
   `llvm_prefix` or `gcc_prefix` paths in the ignored `.buckconfig.local`.
 - Set defaults and aliases in `PACKAGE`. Set the language standard,
@@ -30,7 +32,8 @@ fresh starter. Replace example labels with the project's own targets.
   targets, edit [the profile table](../../../docs/buck2/workspace.md#select-a-target-platform).
   Use the same `-m` modifiers in every build and query.
 - For a split Linux SDK, pair compatible Clang and libc++ releases.
-  Give cross builds a matching sysroot. For `-m msan` supply glibc
+  Give cross builds a matching sysroot. For GNU x86-64, keep EL7 and EL8
+  in separate profiles. Check the runtime manifest for the chosen baseline. For `-m msan` supply glibc
   and runtime sources. Run `tine explain //app:app -m msan --json` to
   check the selected runtime and projected constraints.
 - For external code, [declare a local or pinned Git cell](../../../docs/buck2/dependencies.md#import-a-library),
@@ -66,3 +69,8 @@ build files remain under project control.
 After changing the starter, rebuild the CLI and follow the
 [integration guide](../../../docs/buck2/development.md). Check a fresh Git
 checkout with the project launcher as well as the BXL commands.
+
+When maintaining Tine, run `bash tests/check-snapshots.sh` on the committed
+tree to check the module rules and shared cmk checker. Edit the toolchain
+cell in the starter. For SDK changes, run the [Linux SDK suite](../../../docs/buck2/development.md#test-the-linux-sdk)
+with matching component archives and a fresh CLI build.

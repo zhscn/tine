@@ -1,0 +1,39 @@
+name: Linux SDK integration
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 3 * * 1"
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: zhscn/clangup
+          ref: 5e58338b7bef93637ef89a456de3f1b987f70a55
+          path: out/clangup
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/buck-tools
+      - name: Install SDK test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake qemu-user zstd
+          go build -o "$RUNNER_TEMP/buck-tools/tine" .
+          go -C out/clangup build -o "$RUNNER_TEMP/buck-tools/clangup" ./cmd/clangup
+          echo "BUCK2=$GITHUB_WORKSPACE/starter/common/buck2" >> "$GITHUB_ENV"
+          echo "TINE_SDK_ARCHIVES=$RUNNER_TEMP/archives" >> "$GITHUB_ENV"
+      - name: Fetch and verify the SDK from the pinned clangup release plan
+        run: python3 out/clangup/distribution plan --json | python3 tests/integration/fetch_sdk.py
+      - name: Check all Linux profiles, ABI baselines and NativeLink reuse
+        run: python3 tests/integration/sdk.py
+      - name: Check MSan diagnostics and standard module inputs from source
+        run: bash tests/integration/source-runtime.sh

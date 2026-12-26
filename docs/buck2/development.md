@@ -8,13 +8,23 @@ Each generated project contains snapshots of the rule cells, mtest and
 the GoogleTest adapter. The [architecture guide](https://github.com/zhscn/rules_cppm/blob/main/docs/architecture.md)
 describes the boundary between project policy and the module graph.
 
-To refresh the module rules, export the `rules/` tree from a reviewed
-rules_cppm revision. The starter uses v0.7.0. Compare a clean export
-against `starter/common/buck/rules_cppm/` and replace the complete tree,
-including deletions. Update `starter/common/buck/rules_cpp_toolchain/`
-from the corresponding `rules_cpp_toolchain/rules/` tree. Review local
-configuration defaults before rebuilding Tine. For a candidate change,
-perform the same steps in a disposable copy of this repository.
+## Verify the embedded sources
+
+Run `bash tests/check-snapshots.sh` from a committed Tine checkout.
+The [template workflow](../../.github/workflows/buck2.yml) compares Git
+trees, including file modes and deletions. It fetches two public references.
+
+| Tine directory | Source |
+| --- | --- |
+| `starter/common/buck/rules_cppm/` | [rules_cppm v0.8.0](https://github.com/zhscn/rules_cppm/tree/v0.8.0/rules), `rules/` |
+| `internal/cxxmodules/` | [clangup main](https://github.com/zhscn/clangup/tree/main/internal/cmk/cxxmodules), `internal/cmk/cxxmodules/` |
+
+For a rule upgrade, replace the complete directory from the reviewed tag,
+update the reference in the script and refresh the version in the guides.
+For changes to shared module diagnostics, update the checker and its tests
+in clangup first, then copy that tree into Tine. Keep Buck2 manifest handling
+in `internal/bucktools/`. Build Tine again and test a newly generated project.
+Existing workspaces retain their checked-in cells until the project updates them.
 
 ## Decide where a change belongs
 
@@ -27,7 +37,7 @@ that policy in the project's `project_module` macro. The
 [vendor directory](../../starter/common/vendor/) contains the test adapters and mtest sources.
 
 Maintain common constraints, aliases, toolchain registrations and execution
-platform rules in the `rules_cpp_toolchain` repository. The workspace owns the compiler choice,
+platform rules in the [starter toolchain cell](../../starter/common/buck/rules_cpp_toolchain/). The workspace owns the compiler choice,
 toolchain arguments, root presets and inline test policy. A generated
 workspace can update the two rule cells independently. Keep compiler
 distribution in clangup and developer commands in Tine. For example,
@@ -80,6 +90,15 @@ archive URLs. It checks the runtime action identity across application
 presets. To test real [runtime selection](../workspace.md#verify-linux-runtime-selection)
 with a native glibc SDK, run `Project.test_source_runtime` separately.
 
+## Test the Linux SDK
+
+The [Linux SDK workflow](../../.github/workflows/sdk.yml) runs weekly and
+on manual dispatch. Update its clangup revision when adopting a new set
+of published components. The workflow builds the audit CLI from that
+revision and reads the same checkout's distribution plan. It checks
+the component manifests and archives against their release records and
+compares the SDK contracts with the plan.
+
 For the [optional SDK suite](../../tests/integration/sdk.py) on x86-64
 Linux, set `TINE_SDK_ARCHIVES` to an absolute directory of clangup component
 archives. Use matching releases and the following file names.
@@ -88,10 +107,24 @@ archives. Use matching releases and the following file names.
 - For each of `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
   `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, provide
   `libcxx-<triple>.tar.zst`, `<sysroot>-<triple>.tar.zst` and the matching
-  `sdk.abi` object in `<sysroot>-<triple>.json`. Use `el7` for GNU x86-64,
-  `el8` for GNU AArch64 and `musl` for both musl triples.
+  `sdk.abi` object in `<sysroot>-<triple>.json`. Provide both `el7` and
+  `el8` for GNU x86-64, `el8` for GNU AArch64 and `musl` for both musl triples.
+  The two x86-64 glibc profiles share the same libc++ archive.
 
-Run `python3 sdk.py` from `tests/integration/` with `tine`, `clangup`,
+To fetch these inputs from R2, set `TINE_SDK_ARCHIVES` to an empty
+directory and use the clangup checkout pinned in the workflow.
+
+```sh
+python3 ../clangup/distribution plan --json | python3 tests/integration/fetch_sdk.py
+python3 tests/integration/sdk.py
+bash tests/integration/source-runtime.sh
+```
+
+The last command builds the native runtime from source. It checks that
+`std` and `std.compat` use the selected headers and module sources and that
+MSan diagnoses an uninitialized read.
+
+Put `tine`, `clangup`,
 `nativelink`, `qemu-aarch64`, CMake, Ninja and zstd on `PATH`. The suite
 checks CPU selection, target switching, static and shared links, ABI
 baselines, MSan runtime reuse and worker execution. Set `TINE_RUNTIME_JOBS`

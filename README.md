@@ -5,6 +5,12 @@ against their configured targets. The project owns its launcher, build
 rules, toolchain settings and dependencies. After checkout, use Buck2
 directly for builds and tests.
 
+The [embedded rules](starter/common/buck/rules_cppm/) match
+[rules_cppm v0.8.0](https://github.com/zhscn/rules_cppm/releases/tag/v0.8.0).
+A library can provide [several module names](docs/buck2/modules.md#choosing-a-target).
+See the [maintenance guide](docs/buck2/development.md) for snapshot checks and
+the Linux SDK suite.
+
 ## Start a project
 
 Build the CLI with Go 1.26. For the generated project, install

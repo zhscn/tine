@@ -133,6 +133,12 @@ TARGETS = {
 }
 ```
 
+For x86-64 GNU, use `el7` for glibc 2.17 or `el8` for glibc 2.28.
+To build both, add a second profile with the same triple and the x86-64
+EL8 archive. Reuse libc++ when its manifest lists the matching EL8
+snapshot and ABI under `sdk.compatible_sysroots`. Use distinct profile
+names so that `-m` selects the intended sysroot.
+
 Each name selects the SDK, Prelude CPU and Linux OS constraints together.
 Keep a native GNU entry for C++ generators that execute during the build.
 The execution platform selects the host compiler. When adding a cell that

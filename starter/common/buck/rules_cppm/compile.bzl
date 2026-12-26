@@ -12,17 +12,16 @@ load(":artifacts.bzl", "CppModule", "gcc_mapper", "import_inputs")
 load(":build_types.bzl", "BuildInputs")
 load(":toolchain.bzl", "clang_scanner", "module_cache_upload")
 
-def module_inputs(ctx, tools, deps, forward):
+def module_inputs(ctx, tools, modules, deps, forward):
     sources = {file.short_path: file for file in ctx.attrs.units}
     if not sources or len(sources) != len(ctx.attrs.units):
         fail("{}: expected C++ sources with unique package-relative paths".format(ctx.label))
-    owner = ctx.attrs.module
     # Prelude chooses a language by extension. A .cppm-only target needs
     # a C++ extension to request the command template. No stub is compiled.
     ordinary = [s for s in sources.values() if s.extension in [".cc", ".cpp", ".cxx"]]
     model = ordinary[0] if ordinary else ctx.actions.write("language.cc", "")
     params = CxxRuleConstructorParams(
-        rule_type = "cxx_library" if owner else "cxx_binary",
+        rule_type = "cxx_library" if modules else "cxx_binary",
         headers_layout = cxx_get_regular_cxx_headers_layout(ctx),
         srcs = [CxxSrcWithFlags(file = model)],
         compiler_flags = ctx.attrs.compiler_flags,
@@ -58,14 +57,14 @@ def module_inputs(ctx, tools, deps, forward):
     if gcc:
         # P1689 tracks module edges. Make depfiles must contain only textual inputs.
         local.add("-fmodules", "-Mno-modules")
-    if owner:
+    if modules:
         local.add("-fPIC")
     spec = BuildInputs(
         allow_cache_upload = module_cache_upload(ctx, toolchain.cxx_compiler_info),
         label = str(ctx.label.raw_target()),
         tc = tools,
         gcc = gcc,
-        owner = owner,
+        modules = modules,
         forward = forward,
         sources = sources,
         command = cmd_args(cc.base_compile_cmd, cc.argsfile.cmd_form, local),
@@ -106,25 +105,29 @@ def scan_units(actions, spec):
         scans[path] = scan
     return scans
 
+def module_flags(actions, spec, path, name, bmi, inputs, direct = None):
+    if spec.gcc:
+        mapper = gcc_mapper(actions, path, inputs, name, bmi)
+        return cmd_args("-x", "c++", mapper)
+    flags = cmd_args("-x", "c++-module" if bmi else "c++")
+    for key, pcm in inputs.items():
+        arg = cmd_args(pcm, format = "-fmodule-file=" + key + "={}")
+        if direct != None and key not in direct:
+            arg = spec.tracking.tag.tag_inputs(arg)
+        flags.add(arg)
+    return flags
+
 def compile_unit(actions, spec, modules, path, unit, imported, outputs):
     # GCC emits a CMI for every partition, even without an importer.
     emit = unit.interface or imported or (spec.gcc and unit.name != None)
     inputs = import_inputs(spec.label + "/" + path, unit.imports, modules)
     src = spec.sources[path]
     bmi = outputs["bmi/" + path]
-    if spec.gcc:
-        mapper = gcc_mapper(actions, path, inputs, unit.name, bmi if emit else None)
-        extra = cmd_args("-x", "c++", mapper)
-        editor = extra
-    else:
-        extra = cmd_args("-x", "c++-module" if emit else "c++")
-        editor = cmd_args("-x", "c++-module" if emit else "c++")
-        for name, pcm in inputs.items():
-            arg = cmd_args(pcm, format = "-fmodule-file=" + name + "={}")
-            editor.add(arg)
-            if spec.tc.experimental_non_cascading and name not in unit.imports:
-                arg = spec.tracking.tag.tag_inputs(arg)
-            extra.add(arg)
+    interface = bmi.as_input() if emit else None
+    editor = module_flags(actions, spec, path, unit.name, interface, inputs)
+    extra = editor
+    if not spec.gcc and spec.tc.experimental_non_cascading:
+        extra = module_flags(actions, spec, path, unit.name, interface, inputs, unit.imports)
     # A response file contains paths as text. Bind the imported BMIs to its
     # producer so Prelude can request a usable compilation database on a cold build.
     flags = outputs["flags/" + path]
@@ -170,4 +173,4 @@ def compile_unit(actions, spec, modules, path, unit, imported, outputs):
         "providers": {name: modules[name].owner for name in unit.imports},
         "reason": reason,
     }
-    return plan, cmd_args(spec.editor, editor, "-c", src)
+    return plan, cmd_args(spec.editor, editor, "-c", src), inputs

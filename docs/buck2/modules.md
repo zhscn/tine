@@ -1,14 +1,14 @@
 # Modules and targets
 
-Use one target per named module. The name tells Buck2 which interface
-a target promises before the compiler has scanned its files. Partition imports
-and the order of compilation can then change without changing any labels.
+Declare the primary names a library provides. Buck2 can then select
+dependencies from local compiler scans. Keep each primary and all its
+partitions in the same target.
 
 ## Choosing a target
 
 | Source layout | Rule |
 | --- | --- |
-| Primary interface, partitions and implementation units for one name | `cxx_module` |
+| Primary interface, partitions and implementation units for one or more names | `cxx_module` |
 | Module with inline or public API tests in a Tine project | [`project_module`](#module-tests) |
 | Executable with translation units that import named modules | `cxx_module_binary` |
 | Ordinary sources or a public header tree | Prelude `cxx_library` |
@@ -34,6 +34,23 @@ cxx_module_binary(
     deps = [":net"],
 )
 ```
+
+When two primary names share an archive, visibility and test policy,
+declare them together with the v0.8.0 `modules` argument. Omit `module`
+and list only the primary names.
+
+```python
+cxx_module(
+    name = "network",
+    modules = ["net", "net.http"],
+    srcs = ["net.cppm", "http.cppm", "checksum.cppm"],
+)
+```
+
+A consumer that depends on `:network` may import either name. An individual
+compile requests the provider indexes its scan needs. A link still follows
+the declared library dependencies. Use separate targets for independent
+visibility, scan plans or test runners.
 
 Both rules require `srcs`. Give each unit a unique package-relative path.
 The starter uses `glob(["**/*.cppm", "**/*.cc"], exclude = ["test.cc"])`

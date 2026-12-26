@@ -3,6 +3,13 @@
 load("@prelude//utils:graph_utils.bzl", "post_order_traversal")
 load(":build_types.bzl", "Unit")
 
+UnitGraph = record(
+    units = field(dict[str, Unit]),
+    needed = field(dict[str, bool]),
+    order = field(list[str]),
+    owners = field(dict[str, str]),
+)
+
 def resolve_units(scans, spec, available, owners):
     local = {}
     units = {}
@@ -17,9 +24,9 @@ def resolve_units(scans, spec, available, owners):
         for entry in rule.get("provides", []):
             name = entry["logical-name"]
             primary = name.split(":")[0]
-            if primary != spec.owner:
+            if primary not in spec.modules:
                 fail("{}: unexpected provider {} in {}".format(path, name, spec.label))
-            if name in local or name in available or primary in owners:
+            if name in local or name in available:
                 fail("{}: duplicate provider of {} at {}".format(spec.label, name, path))
             local[name] = path
             interface = entry.get("is-interface", True)
@@ -27,8 +34,9 @@ def resolve_units(scans, spec, available, owners):
         for dep in imports:
             needed[dep] = True
         units[path] = Unit(name = name, interface = interface, imports = imports)
-    if spec.owner and (spec.owner not in local or not units[local[spec.owner]].interface):
-        fail("{}: missing primary interface for {}".format(spec.label, spec.owner))
+    for name in spec.modules:
+        if name not in local or not units[local[name]].interface:
+            fail("{}: missing primary interface for {}".format(spec.label, name))
 
     edges = {}
     for path, unit in units.items():
@@ -40,4 +48,4 @@ def resolve_units(scans, spec, available, owners):
                 if name in owners:
                     fail("{}: {} is provided by {} but not visible to {}. Check deps and exported_deps".format(path, name, owners[name], spec.label))
                 fail("{}: missing direct dependency for {} in {}".format(path, name, spec.label))
-    return units, needed, post_order_traversal(edges)
+    return UnitGraph(units = units, needed = needed, order = post_order_traversal(edges), owners = owners)
