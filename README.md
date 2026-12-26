@@ -113,10 +113,14 @@ data. Tine trusts previously prepared trees with matching keys. To restore
 a modified tree move its directory out of `.tine/packages/` and sync again.
 
 See the [registry and lockfile format](docs/registry.md) for adapter
-authoring, product selection and publishing. The [design study](docs/module-build-queries.md)
-also covers proposed extensions. The CLI currently supports one workspace
-manifest and one static registry. Build declarations come from the upstream
-project or a registry adapter.
+authoring, product selection and publishing. The CLI currently supports
+one workspace manifest and one static registry. Build declarations come
+from the upstream project or a registry adapter.
+
+The [design study](docs/module-build-queries.md) explores how far Buck2
+can take this workflow. The [standalone build system proposal](docs/standalone-build-system.md)
+describes how a Rust planner could handle package selection, C++ module
+compilation and native linking in a single incremental engine.
 
 Run `go test ./...` to test resolution, registry generation, HTTP replay,
 cache recovery and workspace updates. Tests use temporary directories and

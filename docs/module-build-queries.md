@@ -7,6 +7,10 @@ Consider a [dedicated C++ planner](#what-a-dedicated-c-planner-buys)
 when distribution needs a single view of the configured toolchain or
 when a compiler scan can eliminate significant planning work.
 
+The [standalone design](standalone-build-system.md) follows that approach
+from a developer's first syntax check to a complete native link. It covers
+runtime selection, extension interfaces and a staged implementation plan.
+
 The key question is **when a dependency becomes known**. A package author
 can declare that `net` may use `tls`. Only a compiler scan with the right
 generated headers and flags can tell whether a particular translation
@@ -27,7 +31,7 @@ versions, product dependencies, static registries and local Buck2 cells.
 Examples of author manifests, shared configuration schemas, alternative
 planners and the `cpp.*` and `native.*` rules describe design candidates.
 Use the [registry format](registry.md) for the implemented schema.
-The [current Buck2 workflow](https://github.com/zhscn/clangup/blob/main/docs/buck2/README.md) uses `BUCK` files, Prelude
+The [current Buck2 workflow](buck2/README.md) uses `BUCK` files, Prelude
 and rules_cppm. The [Buck2 Extension Language (BXL) example](#selecting-a-target-after-reading-an-artifact-in-bxl)
 runs on Buck2 independently of the proposed frontend.
 
@@ -1049,7 +1053,7 @@ explains the design choices behind this division.
 
 | Subsystem | Design references | Implementation on Buck2 |
 | --- | --- | --- |
-| Package versions and dependency resolution | Cargo, Go Modules | The [candidate lockfile](#replaying-a-locked-graph) pins the resolved graph and adapter revisions. The frontend resolver remains to be implemented. |
+| Package versions and dependency resolution | Cargo, Go Modules | [Tine](registry.md#locked-workspaces) resolves exact versions and pins adapter revisions. The [candidate lockfile](#replaying-a-locked-graph) extends that model to workspace members and multiple registries. |
 | Registry and source cache | Cargo, Bazel | The [snapshot proposal](#publish-a-consistent-index) uses static HTTP storage. Prelude can fetch declared inputs on demand. [Load-time inputs](#when-sources-must-exist-before-loading) require earlier preparation. |
 | Workspace organization | Cargo workspaces, Reindeer | The [package tool](#an-independent-package-tool) can prepare local cells or expose a catalog through [one dependency cell](#one-cell-for-third-party-products). The root registers the cells. |
 | Incremental workspace updates | Buck2 configuration, DICE | [Per-package files](#limiting-invalidation-in-stock-buck2) limit re-evaluation today. [Workspace projections](#candidate-workspace-extension-on-dice) would let the engine track the same dependencies directly. |
@@ -1064,7 +1068,7 @@ explains the design choices behind this division.
 | Incremental computation | DICE | Buck2 tracks configured targets, analysis results and actions through DICE. |
 | Remote caching and execution | REAPI | Buck2 provides the client. The workspace selects execution platforms and the operator supplies the service. |
 | Installation and publication | Cargo, mcpp | The [candidate distribution policy](#candidate-distribution-policy-and-abi-ownership) assigns interface objects to a library. The SDK format, installation layout and publication workflow remain open. |
-| Developer tools | Cargo, rust-analyzer | [cmk](https://github.com/zhscn/clangup/blob/main/docs/buck2/tools.md) uses BXL and rule providers for compilation databases, module checks and editor inputs. |
+| Developer tools | Cargo, rust-analyzer | [Tine](buck2/tools.md) uses BXL and rule providers for compilation databases, module checks and editor inputs. |
 
 ### Prepare the workspace before loading targets
 
@@ -1155,7 +1159,7 @@ definition.
 | A named module with partitions | [`cxx_module`](https://github.com/zhscn/rules_cppm/blob/main/rules/defs.bzl) | Assign its units and declare visible dependencies |
 | Several names in one library | [`cxx_module` with `modules`](https://github.com/zhscn/rules_cppm/blob/main/tests/network/BUCK) | List all primary names and supply their units together. Use separate targets for distinct visibility or compiler settings. |
 | Application or test | `cxx_module_binary` for importers, Prelude for ordinary binaries and test runners | Choose entry points, configurations and test registration |
-| Editor or diagnostic request | [cmk's BXL tools](https://github.com/zhscn/clangup/blob/main/docs/buck2/tools.md) and rules_cppm subtargets | Preserve the requested configuration and select only the needed outputs |
+| Editor or diagnostic request | [Tine's BXL tools](buck2/tools.md) and rules_cppm subtargets | Preserve the requested configuration and select only the needed outputs |
 | Library distribution | Buck2 actions consuming configured artifacts | Define package metadata, interface object ownership and deployment layout |
 
 For the [single-module example](#a-library-author), a macro can expand
